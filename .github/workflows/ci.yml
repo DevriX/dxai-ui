@@ -62,6 +62,13 @@ jobs:
       - name: The page runtime reveals nothing that is already on screen
         run: DXUI_PHP="$(command -v php)" node bin/verify-reveal.cjs
 
+      # The icons the server draws into a page (Blocks\Lucide_Icons) are Lucide's own: its data is the bundled Lucide's, and the
+      # cases bin/verify-lucide-icons.php checks the server against are what that Lucide draws in Chrome.
+      - name: The server draws icons as Lucide does
+        run: |
+          node bin/build-lucide-icons.cjs --check
+          node bin/verify-lucide-parity.cjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

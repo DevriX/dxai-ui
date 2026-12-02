@@ -135,12 +135,12 @@ final class Site_Footer_Block {
 	}
 
 	public static function register_block(): void {
-		$file = DX_UI_DIR . 'assets/js/site-footer-editor.js';
+		$file = \DX_UI\Support\Script_Files::pick( 'site-footer-editor.js' );
 		wp_register_script(
 			self::SCRIPT,
-			DX_UI_URL . 'assets/js/site-footer-editor.js',
+			$file['url'],
 			array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-server-side-render', 'wp-i18n' ),
-			is_readable( $file ) ? (string) filemtime( $file ) : DX_UI_VERSION,
+			$file['ver'],
 			true
 		);
 		$css = DX_UI_DIR . 'assets/css/site-footer-front.css';

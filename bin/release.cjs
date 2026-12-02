@@ -51,6 +51,14 @@ for (const rel of ['assets/build']) {
 	fs.rmSync(path.join(DST, rel), { recursive: true, force: true });
 	fs.cpSync(path.join(ROOT, rel), path.join(DST, rel), { recursive: true, filter: (p) => !JUNK.test(p) });
 }
+// The build's minified scripts beside their sources (bin/build-front.cjs): assets/js was copied before the build ran, so
+// copies left from an older build are replaced by this one's.
+for (const name of fs.readdirSync(path.join(DST, 'assets/js')).filter((f) => f.endsWith('.min.js'))) {
+	fs.rmSync(path.join(DST, 'assets/js', name));
+}
+for (const name of fs.readdirSync(path.join(ROOT, 'assets/js')).filter((f) => f.endsWith('.min.js'))) {
+	fs.copyFileSync(path.join(ROOT, 'assets/js', name), path.join(DST, 'assets/js', name));
+}
 
 // Version stamp, in the snapshot only.
 const stamp = (rel, re, to) => {
@@ -70,6 +78,9 @@ need(fs.existsSync(path.join(DST, 'runtime/dx-ui-runtime.php')), 'the runtime lo
 need(fs.existsSync(path.join(DST, 'templates/dxui-template.php')) && fs.existsSync(path.join(DST, 'templates/dxui-blank.php')), 'both page templates ship (the DX template, and DX Blank for the pages of earlier imports)');
 need(fs.existsSync(path.join(DST, 'themes/dx-base/style.css')) && fs.existsSync(path.join(DST, 'themes/dx-base/header.php')), 'the DX Base theme ships (the Template card installs it from the plugin)');
 need(fs.existsSync(path.join(DST, 'assets/vendor/lucide.min.js')), 'the icon runtime ships (assets/vendor/lucide.min.js: Assets::lucide_src() loads it on a page with icons, the admin too)');
+need(fs.existsSync(path.join(DST, 'assets/js/motion-runtime.min.js')), 'the shared motion runtime ships (assets/js/motion-runtime.min.js, from npm run build: without it every page loads its own copy; the build needs php on the PATH)');
+need(fs.existsSync(path.join(DST, 'assets/js/interactivity.min.js')), 'the minified scripts ship (assets/js/*.min.js, from npm run build)');
+need(fs.existsSync(path.join(DST, 'assets/vendor/lucide-icons.php')), 'the icon data ships (assets/vendor/lucide-icons.php: Blocks\\Lucide_Icons draws a page\'s icons from it; without it every page with icons loads Lucide again)');
 const un = read('uninstall.php');
 need(!/wp_delete_post\s*\(/.test(un), 'uninstall.php never deletes posts');
 need(/dx_ui_keep_runtime/.test(un), 'uninstall.php keeps the runtime');

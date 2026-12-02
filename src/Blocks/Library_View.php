@@ -49,7 +49,8 @@ final class Library_View {
 
 	public function register_assets(): void {
 		wp_register_style( self::HANDLE, DX_UI_URL . 'assets/css/block-library.css', array(), DX_UI_VERSION );
-		wp_register_script( self::HANDLE, DX_UI_URL . 'assets/js/block-library.js', array(), DX_UI_VERSION, true );
+		$js = \DX_UI\Support\Script_Files::pick( 'block-library.js' );
+		wp_register_script( self::HANDLE, $js['url'], array(), $js['ver'], true );
 	}
 
 	/**

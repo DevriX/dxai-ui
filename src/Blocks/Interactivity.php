@@ -66,7 +66,8 @@ final class Interactivity {
 		if ( ! function_exists( 'wp_register_script_module' ) ) {
 			return;
 		}
-		wp_register_script_module( self::MODULE, DX_UI_URL . 'assets/js/interactivity.js', array( '@wordpress/interactivity' ), DX_UI_VERSION );
+		$js = \DX_UI\Support\Script_Files::pick( 'interactivity.js' );
+		wp_register_script_module( self::MODULE, $js['url'], array( '@wordpress/interactivity' ), $js['ver'] );
 	}
 
 	/** Ask for the store on this page. Before the head is printed: the import map is written there. */

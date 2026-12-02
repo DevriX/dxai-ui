@@ -13,6 +13,9 @@ use DX_UI\Support\Upload_Paths;
 
 final class Assets {
 
+	/** The motion runtime the design pages share, where the build made it (Motion_Runtime::shared_src()). */
+	public const MOTION = 'dx-ui-motion';
+
 	/**
 	 * File names this plugin writes per post into uploads/dx-ui, and the
 	 * post id each is named after: `pattern-{id}.css` and `.js`
@@ -220,17 +223,36 @@ final class Assets {
 			);
 		}
 
+		// Each script of assets/js as its minified copy where the build made one (Support\Script_Files).
+		$file = \DX_UI\Support\Script_Files::pick( 'blocks-editor.js' );
 		wp_register_script(
 			'dx-ui-blocks-editor',
-			DX_UI_URL . 'assets/js/blocks-editor.js',
+			$file['url'],
 			// wp-api-fetch: the live utility-class preview asks the
 			// utility-rules route; wp-notices: the snackbar shown when "Show
 			// template" is turned back to the page itself. Both are used
 			// lazily and guarded, and every block editor loads them anyway.
 			array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-hooks', 'wp-compose', 'wp-data', 'wp-dom-ready', 'wp-api-fetch', 'wp-notices' ),
-			(string) filemtime( DX_UI_DIR . 'assets/js/blocks-editor.js' ),
+			$file['ver'],
 			true
 		);
+
+		// The motion runtime the pages share (Motion_Runtime::shared_src()). Asked for in the head and deferred: the download
+		// starts with the page instead of after the body, and it still runs once the document is parsed, where the page's own
+		// copy ran at the end of the body — after a blocking script in the footer such as the icon runtime.
+		$motion = \DX_UI\Compiler\Motion_Runtime::shared_src();
+		if ( $motion !== '' ) {
+			wp_register_script(
+				self::MOTION,
+				$motion,
+				array(),
+				\DX_UI\Compiler\Motion_Runtime::version(),
+				array(
+					'in_footer' => false,
+					'strategy'  => 'defer',
+				)
+			);
+		}
 
 		wp_register_script(
 			'dx-ui-lucide',
@@ -240,28 +262,31 @@ final class Assets {
 			true
 		);
 
+		$file = \DX_UI\Support\Script_Files::pick( 'slider-view.js' );
 		wp_register_script(
 			'dx-ui-slider-view',
-			DX_UI_URL . 'assets/js/slider-view.js',
+			$file['url'],
 			array(),
-			DX_UI_VERSION,
+			$file['ver'],
 			true
 		);
 
 		// The previous / next buttons of a row of cards that scrolls sideways (a design's reviews slider).
+		$file = \DX_UI\Support\Script_Files::pick( 'rail.js' );
 		wp_register_script(
 			'dx-ui-rail',
-			DX_UI_URL . 'assets/js/rail.js',
+			$file['url'],
 			array(),
-			(string) filemtime( DX_UI_DIR . 'assets/js/rail.js' ),
+			$file['ver'],
 			true
 		);
 
+		$file = \DX_UI\Support\Script_Files::pick( 'form-view.js' );
 		wp_register_script(
 			'dx-ui-form-view',
-			DX_UI_URL . 'assets/js/form-view.js',
+			$file['url'],
 			array(),
-			DX_UI_VERSION,
+			$file['ver'],
 			true
 		);
 
@@ -495,9 +520,18 @@ final class Assets {
 
 		$lucide = $this->enqueue_lucide( $content );
 		if ( $js['url'] !== '' ) {
-			$js_ver = Upload_Paths::version( $js['path'] );
-			$deps   = $lucide !== '' ? array( $lucide ) : array();
-			wp_enqueue_script( 'dx-ui-page-' . $id, $js['url'], $deps, $js_ver, true );
+			$handle = 'dx-ui-page-' . $id;
+			if ( wp_script_is( self::MOTION, 'registered' ) && \DX_UI\Compiler\Motion_Runtime::is_runtime_only( $js['path'] ) ) {
+				// The page's script is the runtime and nothing else: the copy every page shares, cached once for the site.
+				// No dependency on the icon runtime, which would pull it from the footer into the head: deferred, this
+				// runs after it anyway.
+				$handle = self::MOTION;
+				wp_enqueue_script( $handle );
+			} else {
+				$js_ver = Upload_Paths::version( $js['path'] );
+				$deps   = $lucide !== '' ? array( $lucide ) : array();
+				wp_enqueue_script( $handle, $js['url'], $deps, $js_ver, true );
+			}
 			/*
 			 * The page script loads the icon runtime itself when it meets a
 			 * `data-lucide` this scan did not see — one a pattern block or an
@@ -509,7 +543,7 @@ final class Assets {
 			 * bundled copy's URL is always set ahead of the page script.
 			 */
 			if ( $lucide === '' ) {
-				wp_add_inline_script( 'dx-ui-page-' . $id, 'window.dxuiLucideUrl=window.dxuiLucideUrl||' . wp_json_encode( self::lucide_src() ) . ';', 'before' );
+				wp_add_inline_script( $handle, 'window.dxuiLucideUrl=window.dxuiLucideUrl||' . wp_json_encode( self::lucide_src() ) . ';', 'before' );
 			}
 		} elseif ( $lucide !== '' && str_contains( $content, 'data-lucide' ) ) {
 			// Icons still need createIcons() when there is no page JS blob.
@@ -604,7 +638,10 @@ final class Assets {
 	 * @return string Registered handle when Lucide is needed, else empty.
 	 */
 	private function enqueue_lucide( string $content ): string {
-		if ( ! str_contains( $content, 'data-lucide' ) ) {
+		// Every icon the page has is drawn into its HTML as it renders (Lucide_Icons): no 373 KB script for them. One the
+		// server cannot draw — or one a part this scan does not see — is still drawn in the browser: the runtime loads Lucide
+		// from window.dxuiLucideUrl when an `<i data-lucide>` is left on the page.
+		if ( ! Lucide_Icons::needs_script( $content ) ) {
 			return '';
 		}
 		$src = self::lucide_src();
