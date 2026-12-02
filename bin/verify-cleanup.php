@@ -56,17 +56,21 @@ if ( ! function_exists( 'dxui_verify_snapshot' ) ) {
 	 * it — a `.css`, a `.woff2`, an `.svg` — and those have no attachment to
 	 * delete. Four files leaked per suite run until the snapshot covered them.
 	 *
-	 * @return array{posts: array<int, true>, files: array<string, true>}
+	 * And the menu each theme location shows, so a location an import released
+	 * during the run (Chrome\Header_Menus) is given its menu back.
+	 *
+	 * @return array{posts: array<int, true>, files: array<string, true>, locations: array<string, int>}
 	 */
 	function dxui_verify_snapshot(): array {
 		global $wpdb;
 
 		return array(
-			'posts' => array_fill_keys(
+			'posts'     => array_fill_keys(
 				array_map( 'intval', (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->posts}" ) ),
 				true
 			),
-			'files' => dxui_verify_upload_files(),
+			'files'     => dxui_verify_upload_files(),
+			'locations' => array_map( 'intval', (array) get_theme_mod( 'nav_menu_locations', array() ) ),
 		);
 	}
 }
@@ -76,8 +80,8 @@ if ( ! function_exists( 'dxui_verify_cleanup' ) ) {
 	 * Delete every post created since the snapshot, and any upload orphaned by
 	 * doing so.
 	 *
-	 * @param array{posts: array<int, true>, files: array<string, true>} $snapshot
-	 * @param bool                                                       $report Print a one-line summary.
+	 * @param array{posts: array<int, true>, files: array<string, true>, locations?: array<string, int>} $snapshot
+	 * @param bool                                                                                      $report Print a one-line summary.
 	 */
 	function dxui_verify_cleanup( array $snapshot, bool $report = true ): int {
 		global $wpdb;
@@ -99,19 +103,30 @@ if ( ! function_exists( 'dxui_verify_cleanup' ) ) {
 		}
 
 		/*
-		 * Nav menus the checks wrote into theme locations. The menu posts are
-		 * gone by now, but the location still names them, and a stale id there
-		 * makes the next run's menu lookups behave oddly.
+		 * Theme locations as they were before the run. A location still naming a
+		 * menu the checks made and deleted is cleared: a stale id there makes the
+		 * next run's menu lookups behave oddly. One the run released (an import
+		 * takes the site's header locations from menus that are not its own) gets
+		 * its menu back, when that menu is still there.
+		 *
+		 * A location holds a menu's TERM id. This compared it with the post ids
+		 * before the run and cleared every location whose menu id happened not to
+		 * be a post's: on a site whose primary menu was term 5 and post 5 had been
+		 * deleted, each run left the site without its main navigation.
 		 */
-		$locations = get_theme_mod( 'nav_menu_locations', array() );
-		$pruned    = false;
-		foreach ( (array) $locations as $location => $menu_id ) {
-			if ( ! isset( $known_posts[ (int) $menu_id ] ) && (int) $menu_id > 0 ) {
+		$locations = (array) get_theme_mod( 'nav_menu_locations', array() );
+		$was       = $locations;
+		foreach ( $locations as $location => $menu_id ) {
+			if ( (int) $menu_id > 0 && ! is_nav_menu( (int) $menu_id ) ) {
 				unset( $locations[ $location ] );
-				$pruned = true;
 			}
 		}
-		if ( $pruned ) {
+		foreach ( (array) ( $snapshot['locations'] ?? array() ) as $location => $menu_id ) {
+			if ( empty( $locations[ $location ] ) && (int) $menu_id > 0 && is_nav_menu( (int) $menu_id ) ) {
+				$locations[ $location ] = (int) $menu_id;
+			}
+		}
+		if ( $locations !== $was ) {
 			set_theme_mod( 'nav_menu_locations', $locations );
 		}
 
