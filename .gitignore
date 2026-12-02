@@ -4,6 +4,8 @@ node_modules/
 /vendor/
 .phpstan-cache/
 assets/build/
+# The minified scripts and the shared motion runtime: npm run build (bin/build-front.cjs).
+assets/js/*.min.js
 
 # Release ZIPs (attach them to a GitHub release instead)
 dist/

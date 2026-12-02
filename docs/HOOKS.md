@@ -344,8 +344,8 @@ Converters, in the order they run.
 
 `dx_ui_network_activation_sites`: how many sites of the network a network-wide (de)activation goes through, at most (500).
 
-- `src/Plugin.php:225` — value and arguments: `500`
-- `src/Plugin.php:337` — value and arguments: `500`
+- `src/Plugin.php:227` — value and arguments: `500`
+- `src/Plugin.php:339` — value and arguments: `500`
 - `src/Support/Runtime.php:95` — value and arguments: `500`
 
 ### dx_ui_new_page_status
@@ -506,14 +506,14 @@ Whether the active theme brings what the library's sections need (global styles,
 plugin prints none of its own.
 @param bool $can The theme is known to, and the page is not a converted one.
 
-- `src/Blocks/Library_View.php:69` — value and arguments: `$can`
+- `src/Blocks/Library_View.php:70` — value and arguments: `$can`
 
 ### dx_ui_theme_has_youtube_facade
 
 Whether the active theme brings the facade's script and styles on this page. On, the plugin prints neither.
 @param bool $can The theme is known to, and the page is not a converted one.
 
-- `src/Blocks/Youtube_Facade_View.php:54` — value and arguments: `$can`
+- `src/Blocks/Youtube_Facade_View.php:55` — value and arguments: `$can`
 
 ### dx_ui_theme_option
 

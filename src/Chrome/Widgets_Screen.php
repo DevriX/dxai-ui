@@ -105,8 +105,8 @@ final class Widgets_Screen {
 		$css   .= Site_Footer_Block::preset_fallbacks( $markup, $page, $scope, 'body ' );
 		wp_add_inline_style( self::HANDLE, $css );
 
-		$js = DX_UI_DIR . 'assets/js/widgets-screen.js';
-		wp_enqueue_script( self::HANDLE, DX_UI_URL . 'assets/js/widgets-screen.js', array(), is_readable( $js ) ? (string) filemtime( $js ) : DX_UI_VERSION, true );
+		$js = \DX_UI\Support\Script_Files::pick( 'widgets-screen.js' );
+		wp_enqueue_script( self::HANDLE, $js['url'], array(), $js['ver'], true );
 		wp_localize_script(
 			self::HANDLE,
 			'dxUIWidgetsScreen',
