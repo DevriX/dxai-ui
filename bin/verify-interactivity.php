@@ -163,10 +163,13 @@ if ( ! is_file( $zip ) ) {
 	update_option( Options::OPTION_KEY, array_merge( $stored, array( 'interactivity' => false ) ), false );
 	$off = $fetch( $home );
 	$expect( 'on: the page\'s scope element is the region, the marks carry their directives', preg_match( '/<div class="[^"]*dx-ui--' . $home . '[^"]*"[^>]*data-wp-interactive="dx-ui"/', $on ) === 1 && substr_count( $on, 'data-wp-on--click="actions.fire"' ) >= 1 && substr_count( $on, 'data-wp-bind--class="state.cls"' ) >= 1, (string) substr_count( $on, 'data-wp-' ) );
-	$expect( '…the store module is on the page, with the import map before it', str_contains( $on, 'assets/js/interactivity.js' ) && str_contains( $on, 'type="importmap"' ) && str_contains( $on, '@wordpress/interactivity' ) && strpos( $on, 'type="importmap"' ) < strpos( $on, 'assets/js/interactivity.js' ) );
-	$expect( 'off: none of it', ! str_contains( $off, 'data-wp-' ) && ! str_contains( $off, 'assets/js/interactivity.js' ) );
+	// The store is assets/js/interactivity.js, or the minified copy the build made beside it (Support\Script_Files).
+	$store = static fn( string $html ): int => preg_match( '#assets/js/interactivity(?:\.min)?\.js#', $html, $m, PREG_OFFSET_CAPTURE ) === 1 ? (int) $m[0][1] : -1;
+	$expect( '…the store module is on the page, with the import map before it', $store( $on ) > 0 && str_contains( $on, 'type="importmap"' ) && str_contains( $on, '@wordpress/interactivity' ) && strpos( $on, 'type="importmap"' ) < $store( $on ) );
+	// `data-wp-strategy` is not a directive: WordPress writes it on every deferred script (the shared motion runtime is one).
+	$expect( 'off: none of it', preg_match( '/data-wp-(?!strategy=)/', $off ) !== 1 && $store( $off ) < 0, $store( $off ) >= 0 ? 'the store module is there' : (string) ( preg_match( '/.{0,80}data-wp-(?!strategy=).{0,40}/', $off, $hit ) === 1 ? $hit[0] : '' ) );
 	// WordPress writes the module tag as `<script id="…" src="…" type="module">` and the import map as `<script id="wp-importmap" type="importmap">`.
-	$same  = (string) preg_replace( array( '/ data-wp-[a-z-]+=(?:"[^"]*"|\'[^\']*\')/', '/<script[^>]*type="module"[^>]*><\/script>\s*/', '/<link[^>]*modulepreload[^>]*>\s*/', '/<script[^>]*type="importmap"[^>]*>.*?<\/script>\s*/s', '/[?&]ver=[0-9a-z.\-]+/i' ), '', $on );
+	$same  = (string) preg_replace( array( '/ data-wp-(?!strategy=)[a-z-]+=(?:"[^"]*"|\'[^\']*\')/', '/<script[^>]*type="module"[^>]*><\/script>\s*/', '/<link[^>]*modulepreload[^>]*>\s*/', '/<script[^>]*type="importmap"[^>]*>.*?<\/script>\s*/s', '/[?&]ver=[0-9a-z.\-]+/i' ), '', $on );
 	$plain = (string) preg_replace( array( '/<script[^>]*type="module"[^>]*><\/script>\s*/', '/<link[^>]*modulepreload[^>]*>\s*/', '/<script[^>]*type="importmap"[^>]*>.*?<\/script>\s*/s', '/[?&]ver=[0-9a-z.\-]+/i' ), '', $off );
 	$expect( '…and with the directives and the module taken out of the one, the two pages are the same bytes', $same === $plain, strlen( $same ) . ' vs ' . strlen( $plain ) );
 }

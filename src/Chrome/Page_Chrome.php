@@ -60,6 +60,9 @@ final class Page_Chrome {
 	/** @var array<string, array{header: string, footer: string}> post id|content fingerprint => what is added (missing()). */
 	private static array $missing = array();
 
+	/** @var array<string, int> 'header' / 'footer' => the part an import saved and has yet to install, while its checks run (with_parts()). */
+	private static array $pending = array();
+
 	public function register(): void {
 		// Before do_blocks (9): inject block comments so they render inside Page_Scope (20).
 		add_filter( 'the_content', array( self::class, 'inject' ), 8 );
@@ -140,13 +143,14 @@ final class Page_Chrome {
 
 	/**
 	 * The header and footer a page lacks and so is given (with_chrome()), once per request for the same content: the page's styles,
-	 * its scripts and its markup all ask.
+	 * its scripts and its markup all ask. $fresh works it out again (and keeps the new answer): within one request the answer can
+	 * change — an import installs the design's header and footer into Menus and Widgets after its pages are saved.
 	 *
 	 * @return array{header: string, footer: string}
 	 */
-	private static function missing( int $post_id, string $content ): array {
+	private static function missing( int $post_id, string $content, bool $fresh = false ): array {
 		$key = $post_id . '|' . strlen( $content ) . '|' . crc32( $content );
-		if ( ! isset( self::$missing[ $key ] ) ) {
+		if ( $fresh || ! isset( self::$missing[ $key ] ) ) {
 			// As the page is read everywhere else: the group around a design's header, main and footer is opened (a page in the Home's
 			// frame, Page_Frame, has its header and footer inside it).
 			$blocks = Section_Library::flatten( parse_blocks( $content ) );
@@ -194,6 +198,109 @@ final class Page_Chrome {
 			'header' => '',
 			'footer' => '',
 		);
+	}
+
+	/**
+	 * The header and footer a page is drawn with (added()), as a check of the page reads them: Import_Audit and Design_Coverage read
+	 * the content, and the content holds body sections only, so a header logo without a picture was never seen. Worked out afresh: the
+	 * import's own checks and its document ask before and after its header and footer are installed, in the same request.
+	 *
+	 * @return array{markup: string, rendered: string} See readable().
+	 */
+	public static function as_read( int $post_id, string $content ): array {
+		$areas = self::composes( $post_id ) ? self::missing( $post_id, $content, true ) : array(
+			'header' => '',
+			'footer' => '',
+		);
+		foreach ( self::$pending as $area => $part ) {
+			$site = $area === 'header' ? Site_Header_Block::MARKUP : Site_Footer_Block::MARKUP;
+			$slug = ( $areas[ $area ] ?? '' ) === $site ? (string) get_post_field( 'post_name', $part ) : '';
+			if ( $slug !== '' ) {
+				$areas[ $area ] = '<!-- wp:template-part ' . wp_json_encode(
+					array(
+						'slug' => $slug,
+						'area' => $area,
+					)
+				) . ' /-->';
+			}
+		}
+
+		return self::readable( $areas, $post_id );
+	}
+
+	/**
+	 * $read run with the header and footer an import saved standing in for the site's header and footer blocks, for as_read(). An
+	 * import that installs them checks its pages (Import_Audit, Design_Coverage) before its install step, and on a re-import Menus and
+	 * Widgets still hold the previous import's: the pages are to be drawn with these parts' markup once it runs. An area the import
+	 * made no part for is read as it is drawn now.
+	 *
+	 * @param array<string, int> $parts 'header' / 'footer' => the part's post id, 0 for none.
+	 * @return mixed What $read returns.
+	 */
+	public static function with_parts( array $parts, callable $read ) {
+		$before        = self::$pending;
+		self::$pending = array_filter(
+			array_map( 'intval', array_intersect_key( $parts, array_flip( array( 'header', 'footer' ) ) ) ),
+			static fn( int $id ): bool => $id > 0
+		);
+		try {
+			return $read();
+		} finally {
+			self::$pending = $before;
+		}
+	}
+
+	/**
+	 * Areas of chrome as a check reads them. 'markup': block markup, the template-part references among it for the reader to resolve.
+	 * 'rendered': the HTML of the site header and footer blocks, which draw from Menus and Widgets and have nothing in their markup
+	 * to read; drawn for this page (the page being viewed is not it during an import), and left out when they cannot be drawn here,
+	 * since a check must never fail the import it reports on.
+	 *
+	 * @param array<string, string> $areas 'header' / 'footer' => block markup, as added() gives them.
+	 * @return array{markup: string, rendered: string}
+	 */
+	public static function readable( array $areas, int $post_id ): array {
+		$out = array(
+			'markup'   => '',
+			'rendered' => '',
+		);
+		foreach ( $areas as $area ) {
+			foreach ( parse_blocks( (string) $area ) as $block ) {
+				$name = (string) ( $block['blockName'] ?? '' );
+				if ( $name === Site_Header_Block::NAME || $name === Site_Footer_Block::NAME ) {
+					try {
+						$out['rendered'] .= "\n" . ( new \WP_Block( $block, array( 'postId' => $post_id ) ) )->render();
+					} catch ( \Throwable $e ) {
+						unset( $e );
+					}
+					continue;
+				}
+				$out['markup'] .= "\n" . serialize_block( $block );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A template part's content by its slug, as a page referencing it is drawn: its post (in any status), else the theme's file of
+	 * that name (a theme's own part has no post until it is edited); null where it is neither.
+	 */
+	public static function part_content( string $slug ): ?string {
+		$found = get_posts(
+			array(
+				'post_type'      => 'wp_template_part',
+				'name'           => $slug,
+				'post_status'    => 'any',
+				'posts_per_page' => 1,
+			)
+		);
+		if ( $found ) {
+			return (string) $found[0]->post_content;
+		}
+		$files = get_block_templates( array( 'slug__in' => array( $slug ) ), 'wp_template_part' );
+
+		return $files ? (string) ( $files[0]->content ?? '' ) : null;
 	}
 
 	/** Whether content carries a header or a footer of its own, in any form (see the class comment). */

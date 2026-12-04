@@ -12,6 +12,10 @@
  * (the code before a change, to see the check fail). And it reads every box before it changes a class: on a page of 24 sections it
  * lays the page out once as it starts, not once per section (Lighthouse's "Forced reflow").
  *
+ * The same checks run against assets/js/motion-runtime.min.js, the minified copy the pages share (bin/build-front.cjs,
+ * Motion_Runtime::shared_src()), when the build made it from this runtime: what visitors run is the minified file, so a
+ * minifier that changed what the code does fails here. A copy built from another version is not served, and not checked.
+ *
  * Needs PHP ($DXUI_PHP, else `php`) and Chrome ($DXUI_CHROME, else the usual places). Exit code 1 when a check fails.
  */
 'use strict';
@@ -37,12 +41,22 @@ if ( php.status !== 0 || ! php.stdout.includes( '/*--css--*/' ) ) {
 	process.exit( 77 );
 }
 const [ js, css ] = php.stdout.split( '\n/*--css--*/\n' );
+const variants = [ [ 'The runtime', js ] ];
+const shared = path.join( __dirname, '..', 'assets', 'js', 'motion-runtime.min.js' );
+if ( ! args.includes( '--from' ) && fs.existsSync( shared ) ) {
+	const min = fs.readFileSync( shared, 'utf8' );
+	if ( min.startsWith( js.split( '\n', 1 )[ 0 ].trim() ) ) {
+		variants.push( [ 'The shared minified copy (assets/js/motion-runtime.min.js)', min ] );
+	} else {
+		console.log( 'note: assets/js/motion-runtime.min.js is from another version of the runtime (not served; npm run build makes it again), not checked' );
+	}
+}
 if ( ! CHROME ) {
 	console.log( 'SKIP: no Chrome found (set DXUI_CHROME)' );
 	process.exit( 77 );
 }
 
-const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+const pageOf = ( js ) => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
 	+ '<style>body{margin:0;font:16px sans-serif}' + css + ' .dxui-reveal{transition:opacity .6s,transform .6s}</style></head><body>'
 	+ '<div class="dx-ui"><section class="dxui-reveal" id="top"><h1>On screen as the page opens</h1><p>The first thing a visitor sees.</p></section>'
 	+ '<div style="height:4000px"></div><section class="dxui-reveal" id="below"><h2>Far below</h2><p>Comes in when scrolled to.</p></section></div>'
@@ -55,43 +69,46 @@ const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 	const expect = ( what, ok, detail ) => { if ( ok ) { pass++; console.log( '  ok    ' + what ); } else { fail++; console.log( '  FAIL  ' + what + ( detail !== undefined ? '  — ' + JSON.stringify( detail ) : '' ) ); } };
 	const browser = await puppeteer.launch( { executablePath: CHROME, headless: 'shell', args: [ '--no-sandbox' ] } );
 	try {
-		const page = await browser.newPage();
-		await page.setViewport( { width: 1280, height: 800 } );
-		await page.setContent( html, { waitUntil: 'load' } );
-		await new Promise( ( r ) => setTimeout( r, 400 ) );
-		const at = await page.evaluate( () => ( { top: document.getElementById( 'top' ).className, below: document.getElementById( 'below' ).className, seen: window.__classes } ) );
-		console.log( 'The section on screen as the page opens' );
-		expect( 'it is never armed (hidden for an entrance), not even for a moment', ! at.seen.some( ( c ) => /\bis-armed\b/.test( c ) ), at.seen );
-		expect( 'it is in', /\bis-in\b/.test( at.top ), at.top );
-		console.log( 'The section far below' );
-		expect( 'it is armed and not in until it is reached', /\bis-armed\b/.test( at.below ) && ! /\bis-in\b/.test( at.below ), at.below );
-		await page.evaluate( () => document.getElementById( 'below' ).scrollIntoView() );
-		await new Promise( ( r ) => setTimeout( r, 500 ) );
-		const after = await page.evaluate( () => document.getElementById( 'below' ).className );
-		expect( 'it comes in when scrolled to', /\bis-in\b/.test( after ), after );
-
-			// 24 sections, six of them on screen: the runtime reads every box before it changes a class. Read after a change, each box
-			// lays the page out again (Lighthouse's "Forced reflow"; the first version of the on-screen rule did it 25 times).
-			let sections = '';
-			for ( let i = 0; i < 24; i++ ) {
-				sections += '<section class="dxui-reveal" style="height:120px"><h2>Section ' + i + '</h2></section>';
-			}
-			const many = await browser.newPage();
-			await many.setViewport( { width: 1280, height: 800 } );
-			await many.setContent( '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}' + css + '</style></head><body><div class="dx-ui">' + sections + '</div>'
-				+ '<script>window.__run=function(){' + js + '}</script></body></html>', { waitUntil: 'load' } );
-			await new Promise( ( r ) => setTimeout( r, 200 ) );
-			const cdp = await many.target().createCDPSession();
-			await cdp.send( 'Performance.enable' );
-			const metrics = async () => Object.fromEntries( ( await cdp.send( 'Performance.getMetrics' ) ).metrics.map( ( x ) => [ x.name, x.value ] ) );
-			const before = await metrics();
-			await many.evaluate( () => window.__run() );
+		for ( const [ label, js ] of variants ) {
+			console.log( '\n' + label );
+			const page = await browser.newPage();
+			await page.setViewport( { width: 1280, height: 800 } );
+			await page.setContent( pageOf( js ), { waitUntil: 'load' } );
 			await new Promise( ( r ) => setTimeout( r, 400 ) );
-			const done = await metrics();
-			const recalc = done.RecalcStyleCount - before.RecalcStyleCount;
-			const layout = done.LayoutCount - before.LayoutCount;
-			console.log( 'A page of 24 sections' );
-			expect( 'the runtime lays it out once as it starts and sweeps, not once per section (style ≤ 3, layout ≤ 2)', recalc <= 3 && layout <= 2, { recalc, layout } );
+			const at = await page.evaluate( () => ( { top: document.getElementById( 'top' ).className, below: document.getElementById( 'below' ).className, seen: window.__classes } ) );
+			console.log( 'The section on screen as the page opens' );
+			expect( 'it is never armed (hidden for an entrance), not even for a moment', ! at.seen.some( ( c ) => /\bis-armed\b/.test( c ) ), at.seen );
+			expect( 'it is in', /\bis-in\b/.test( at.top ), at.top );
+			console.log( 'The section far below' );
+			expect( 'it is armed and not in until it is reached', /\bis-armed\b/.test( at.below ) && ! /\bis-in\b/.test( at.below ), at.below );
+			await page.evaluate( () => document.getElementById( 'below' ).scrollIntoView() );
+			await new Promise( ( r ) => setTimeout( r, 500 ) );
+			const after = await page.evaluate( () => document.getElementById( 'below' ).className );
+			expect( 'it comes in when scrolled to', /\bis-in\b/.test( after ), after );
+
+				// 24 sections, six of them on screen: the runtime reads every box before it changes a class. Read after a change, each box
+				// lays the page out again (Lighthouse's "Forced reflow"; the first version of the on-screen rule did it 25 times).
+				let sections = '';
+				for ( let i = 0; i < 24; i++ ) {
+					sections += '<section class="dxui-reveal" style="height:120px"><h2>Section ' + i + '</h2></section>';
+				}
+				const many = await browser.newPage();
+				await many.setViewport( { width: 1280, height: 800 } );
+				await many.setContent( '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}' + css + '</style></head><body><div class="dx-ui">' + sections + '</div>'
+					+ '<script>window.__run=function(){' + js + '}</script></body></html>', { waitUntil: 'load' } );
+				await new Promise( ( r ) => setTimeout( r, 200 ) );
+				const cdp = await many.target().createCDPSession();
+				await cdp.send( 'Performance.enable' );
+				const metrics = async () => Object.fromEntries( ( await cdp.send( 'Performance.getMetrics' ) ).metrics.map( ( x ) => [ x.name, x.value ] ) );
+				const before = await metrics();
+				await many.evaluate( () => window.__run() );
+				await new Promise( ( r ) => setTimeout( r, 400 ) );
+				const done = await metrics();
+				const recalc = done.RecalcStyleCount - before.RecalcStyleCount;
+				const layout = done.LayoutCount - before.LayoutCount;
+				console.log( 'A page of 24 sections' );
+				expect( 'the runtime lays it out once as it starts and sweeps, not once per section (style ≤ 3, layout ≤ 2)', recalc <= 3 && layout <= 2, { recalc, layout } );
+		}
 	} finally {
 		await browser.close();
 	}

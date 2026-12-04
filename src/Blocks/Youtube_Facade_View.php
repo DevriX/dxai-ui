@@ -36,7 +36,8 @@ final class Youtube_Facade_View {
 
 	public function register_assets(): void {
 		wp_register_style( self::HANDLE, DX_UI_URL . 'assets/css/youtube-facade.css', array(), DX_UI_VERSION );
-		wp_register_script( self::HANDLE, DX_UI_URL . 'assets/js/youtube-facade.js', array(), DX_UI_VERSION, true );
+		$js = \DX_UI\Support\Script_Files::pick( 'youtube-facade.js' );
+		wp_register_script( self::HANDLE, $js['url'], array(), $js['ver'], true );
 	}
 
 	/**
