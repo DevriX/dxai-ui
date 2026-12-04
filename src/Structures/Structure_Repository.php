@@ -1221,8 +1221,9 @@ final class Structure_Repository {
 		 * and hoisted like every other post of this design, so the menus'
 		 * template and the widgets carry exactly the markup and utility
 		 * classes the parts would have rendered. Last, after the audit and the
-		 * coverage report: both read the parts a page references, and measure
-		 * the same markup the blocks now render.
+		 * coverage report: both read the header and footer the page is drawn
+		 * with (Page_Chrome::as_read()), which are still the design's parts
+		 * here, and measure the same markup the blocks now render.
 		 *
 		 * Only when the choice is to install them. Kept, nothing of the
 		 * site's is touched — no menu, location, widget or logo — and the

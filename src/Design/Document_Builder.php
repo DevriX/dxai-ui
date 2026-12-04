@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace DX_UI\Design;
 
 use DX_UI\Chrome\Header_Template;
+use DX_UI\Chrome\Page_Chrome;
 use DX_UI\Connectors\Site_Origin;
 use DX_UI\Compiler\Design_Tokens;
 use DX_UI\Compiler\Menu_Tree;
@@ -66,7 +67,7 @@ final class Document_Builder {
 				'tokens'      => self::tokens( $result, $home ),
 				'breakpoints' => self::breakpoints( $result ),
 				'assets'      => self::assets( $result ),
-				'behaviours'  => self::behaviours( $result, $coverage, self::markup_of( $result, $home, $pages ) ),
+				'behaviours'  => self::behaviours( $result, $coverage, self::behaviour_markup( $result, $home, $pages ) ),
 				'layout'      => null,
 				'report'      => array(
 					'unevaluated' => array_values( array_filter( is_array( $result['unevaluated'] ?? null ) ? $result['unevaluated'] : array(), 'is_array' ) ),
@@ -370,6 +371,69 @@ final class Document_Builder {
 		}
 
 		return $markup;
+	}
+
+	/**
+	 * The design's pages as the document reads what they do: each page saved here as it is saved (saving writes the marks the
+	 * reader reads, which the compiler's markup lacks), a route the import made no page of here as the compiler made it, and the
+	 * header and footer the saved pages are drawn with (chrome_of()). Before a save, the compiler's markup (markup_of()).
+	 *
+	 * @param array<string, mixed>             $result
+	 * @param array<int, array<string, mixed>> $pages  pages(): the home, then the result's pages, in the result's order.
+	 */
+	private static function behaviour_markup( array $result, int $home, array $pages ): string {
+		if ( $home < 1 ) {
+			return self::markup_of( $result, 0, array() );
+		}
+		$compiled = array_merge(
+			array( self::markup_of( array_diff_key( $result, array( 'pages' => true ) ), 0, array() ) ),
+			array_map(
+				static fn( array $page ): string => (string) ( $page['gutenberg_markup'] ?? '' ),
+				array_values( array_filter( is_array( $result['pages'] ?? null ) ? $result['pages'] : array(), 'is_array' ) )
+			)
+		);
+		$markup = '';
+		foreach ( array_values( $pages ) as $i => $page ) {
+			$id      = (int) ( $page['id'] ?? 0 );
+			$markup .= "\n" . ( $id > 0 ? (string) get_post_field( 'post_content', $id ) : (string) ( $compiled[ $i ] ?? '' ) );
+		}
+
+		return $markup . self::chrome_of( $home, $pages );
+	}
+
+	/**
+	 * The header and footer the saved pages are drawn with (Page_Chrome::as_read()), not in their content: where a design keeps the
+	 * states of its menu. Each part, each block of a Home's own header and each drawn site header once, however many pages share it.
+	 *
+	 * @param array<int, array<string, mixed>> $pages
+	 */
+	private static function chrome_of( int $home, array $pages ): string {
+		if ( $home < 1 ) {
+			return '';
+		}
+		$seen = array();
+		foreach ( $pages as $page ) {
+			$id = (int) ( $page['id'] ?? 0 );
+			if ( $id < 1 ) {
+				continue;
+			}
+			$around = Page_Chrome::as_read( $id, (string) get_post_field( 'post_content', $id ) );
+			foreach ( parse_blocks( $around['markup'] ) as $block ) {
+				$name = (string) ( $block['blockName'] ?? '' );
+				if ( $name === 'core/template-part' ) {
+					$slug                    = (string) ( $block['attrs']['slug'] ?? '' );
+					$seen[ 'part:' . $slug ] = $slug !== '' ? (string) Page_Chrome::part_content( $slug ) : '';
+				} elseif ( $name !== '' ) {
+					$own                  = serialize_block( $block );
+					$seen[ md5( $own ) ] = $own;
+				}
+			}
+			if ( trim( $around['rendered'] ) !== '' ) {
+				$seen[ md5( $around['rendered'] ) ] = $around['rendered'];
+			}
+		}
+
+		return $seen === array() ? '' : "\n" . implode( "\n", $seen );
 	}
 
 	/**
@@ -726,9 +790,10 @@ final class Document_Builder {
 		if ( $media > 0 ) {
 			$rows['media-query'] = array( $media, 'a layout that changes with the width' );
 		}
-		$markup = (string) ( $result['gutenberg_markup'] ?? '' );
-		foreach ( is_array( $result['pages'] ?? null ) ? $result['pages'] : array() as $page ) {
-			$markup .= "\n" . (string) ( is_array( $page ) ? ( $page['gutenberg_markup'] ?? '' ) : '' );
+		// The pages as saved, with the header and footer they are drawn with (from_result()): the compiler's markup lacks the marks
+		// saving writes (a conversion snapshot holds none of a design's states), so it is read only when nothing is saved.
+		if ( trim( $markup ) === '' ) {
+			$markup = self::markup_of( $result, 0, array() );
 		}
 		$countups = substr_count( $markup, 'wp:dx-ui/countup' );
 		if ( $countups > 0 ) {

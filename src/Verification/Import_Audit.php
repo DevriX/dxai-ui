@@ -40,8 +40,10 @@ final class Import_Audit {
 		}
 
 		$markup = (string) $post->post_content;
-		$parts  = $this->template_parts( $markup );
-		$whole  = $markup;
+		// The page's content holds its body sections; the header and footer it is drawn with are read too (Page_Chrome::as_read()).
+		$around = \DX_UI\Chrome\Page_Chrome::as_read( $page_id, $markup );
+		$parts  = $this->template_parts( $markup . $around['markup'] );
+		$whole  = $markup . $around['markup'];
 		foreach ( $parts as $slug => $content ) {
 			if ( null === $content ) {
 				continue;
@@ -53,8 +55,8 @@ final class Import_Audit {
 			$this->check_not_empty( $markup ),
 			$this->check_blocks( $whole ),
 			$this->check_parts( $parts ),
-			$this->check_images( $whole ),
-			$this->check_leaked_source( $whole ),
+			$this->check_images( $whole . $around['rendered'] ),
+			$this->check_leaked_source( $whole . $around['rendered'] ),
 			$this->check_stylesheet( $page_id ),
 			$this->check_fonts( $page_id )
 		);
@@ -537,7 +539,8 @@ final class Import_Audit {
 
 	/**
 	 * The template parts a page references, mapped to their content — or null
-	 * where the part is missing.
+	 * where the part is missing: neither a post nor a file of the theme
+	 * (Page_Chrome::part_content()).
 	 *
 	 * @return array<string, string|null>
 	 */
@@ -548,15 +551,7 @@ final class Import_Audit {
 
 		$out = array();
 		foreach ( array_unique( $matches[1] ) as $slug ) {
-			$found = get_posts(
-				array(
-					'post_type'      => 'wp_template_part',
-					'name'           => $slug,
-					'post_status'    => 'any',
-					'posts_per_page' => 1,
-				)
-			);
-			$out[ $slug ] = $found ? (string) $found[0]->post_content : null;
+			$out[ $slug ] = \DX_UI\Chrome\Page_Chrome::part_content( $slug );
 		}
 
 		return $out;

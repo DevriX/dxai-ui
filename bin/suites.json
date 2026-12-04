@@ -16,6 +16,7 @@
 		{ "file": "verify-assets.php", "group": "ci" },
 		{ "file": "verify-shared-runtime.php", "group": "ci" },
 		{ "file": "verify-lucide-icons.php", "group": "ci" },
+		{ "file": "verify-audit-chrome.php", "group": "ci" },
 		{ "file": "verify-background-color.php", "group": "ci" },
 		{ "file": "verify-base-theme.php", "group": "ci" },
 		{ "file": "verify-bootstrap.php", "group": "ci" },
