@@ -178,7 +178,7 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1490` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1491` — value and arguments: `$holders`, `$record`, `$page_id`
 
 ### dx_ui_harmony
 
@@ -416,7 +416,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2879` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2880` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 
