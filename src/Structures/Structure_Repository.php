@@ -892,7 +892,7 @@ final class Structure_Repository {
 				if ( (int) $tail['at'] < count( $audited ) ) {
 					$audit_id = (int) ( $audited[ (int) $tail['at'] ]['id'] ?? 0 );
 					if ( $audit_id > 0 ) {
-						$audit = ( new Import_Audit() )->page( $audit_id );
+						$audit = $this->checked_with_parts( $run, static fn() => ( new Import_Audit() )->page( $audit_id ) );
 						update_post_meta( $audit_id, Import_Audit::META, $audit );
 						if ( $audit_id === $page_id ) {
 							$run['created']['audit'] = $audit;
@@ -1177,6 +1177,29 @@ final class Structure_Repository {
 	}
 
 	/**
+	 * A check of this import's pages, run with the header and footer it saved read in place of the site's (Page_Chrome::with_parts())
+	 * when it installs them: they reach Menus and Widgets only in the chrome step, after the audit and the coverage report. Kept, the
+	 * pages are drawn with what the site has, and that is what is read.
+	 *
+	 * @param array<string, mixed> $run
+	 * @return mixed What $check returns.
+	 */
+	private function checked_with_parts( array $run, callable $check ) {
+		if ( empty( $run['install_chrome'] ) ) {
+			return $check();
+		}
+		$created = (array) ( $run['created'] ?? array() );
+
+		return \DX_UI\Chrome\Page_Chrome::with_parts(
+			array(
+				'header' => (int) ( $created['header_id'] ?? 0 ),
+				'footer' => (int) ( $created['footer_id'] ?? 0 ),
+			),
+			$check
+		);
+	}
+
+	/**
 	 * The coverage report, then the header and footer: installed from the parts as they are now, or kept; the fonts a design that
 	 * becomes the site's template brings, and the menus of an area that kept its part.
 	 *
@@ -1211,7 +1234,7 @@ final class Structure_Repository {
 		 * which reads its template parts and the other routes too — the design
 		 * side is the whole design, so the page side has to be as well.
 		 */
-		$coverage            = ( new Design_Coverage() )->measure( $result, $page_id );
+		$coverage            = $this->checked_with_parts( $run, static fn() => ( new Design_Coverage() )->measure( $result, $page_id ) );
 		$created['coverage'] = $coverage;
 		update_post_meta( $page_id, Design_Coverage::META, $coverage );
 
@@ -1222,8 +1245,10 @@ final class Structure_Repository {
 		 * template and the widgets carry exactly the markup and utility
 		 * classes the parts would have rendered. Last, after the audit and the
 		 * coverage report: both read the header and footer the page is drawn
-		 * with (Page_Chrome::as_read()), which are still the design's parts
-		 * here, and measure the same markup the blocks now render.
+		 * with (Page_Chrome::as_read()), and until this step that is this
+		 * import's parts (checked_with_parts()) — on a re-import Menus and
+		 * Widgets still hold the previous import's — so they measure the same
+		 * markup the blocks render once installed.
 		 *
 		 * Only when the choice is to install them. Kept, nothing of the
 		 * site's is touched — no menu, location, widget or logo — and the

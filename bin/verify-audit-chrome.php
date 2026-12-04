@@ -8,7 +8,8 @@
  * A design's page stores its body sections; the DX template draws its header and footer around them (Page_Chrome::added()).
  * Import_Audit and Design_Coverage read the content and the template parts it referenced, so a header logo with no picture
  * passed the checks, and a logo that was there was reported missing ("images 0 / 2"). Here: a page of a design whose header
- * logo has no src is reported; with its src it passes; the coverage report counts the header and footer's pictures; the
+ * logo has no src is reported; with its src it passes; on a re-import that installs its header and footer, while Menus and
+ * Widgets still hold the previous import's, the checks read the parts this import saved; the coverage report counts the header and footer's pictures; the
  * document built again from a snapshot (whose markup lacks the marks saving writes) reads the states of the saved page and of its
  * footer, once each, and a route the import made no page of as the compiler made it; a site
  * header or footer block is drawn for the page instead of read as markup; a part that is only a file of the theme is not
@@ -109,6 +110,80 @@ wp_update_post(
 $audit = ( new Import_Audit() )->page( $page_id );
 // The fixture is no real conversion (one paragraph, no stylesheet): only the image check is this suite's.
 $expect( '…and not once it has one', array_filter( $audit['findings'], static fn( $f ) => $f['check'] === 'image-sources' ) === array(), $audit['findings'] );
+
+echo "\nA re-import that installs its header and footer\n";
+// Its pages are checked before its header and footer go into Menus and Widgets, which still hold the previous import's: the checks
+// read the parts this import saved. Here: the page's design has a header and footer installed, and a new import's header logo has
+// no picture.
+$scoped_option = \DX_UI\Chrome\Header_Template::SCOPE_OPTION . $page_id;
+$footer_before = get_option( \DX_UI\Chrome\Footer_Template::OPTION, null );
+$put_back      = static function () use ( $scoped_option, $footer_before ): void {
+	delete_option( $scoped_option );
+	null === $footer_before ? delete_option( \DX_UI\Chrome\Footer_Template::OPTION ) : update_option( \DX_UI\Chrome\Footer_Template::OPTION, $footer_before );
+};
+register_shutdown_function( $put_back );
+$footer_part = (int) ( get_posts(
+	array(
+		'post_type'   => 'wp_template_part',
+		'name'        => \DX_UI\Structures\Template_Part_Factory::slug( 'footer', $key ),
+		'post_status' => 'any',
+		'fields'      => 'ids',
+	)
+)[0] ?? 0 );
+update_post_meta( $page_id, Page_Chrome::MODE_META, \DX_UI\Chrome\Chrome_Choice::INSTALL );
+update_option(
+	$scoped_option,
+	array(
+		'markup'  => '<header><a href="/"><img src="https://example.test/previous-logo.png" alt="Previous logo"/></a></header>',
+		'version' => \DX_UI\Chrome\Header_Template::VERSION,
+		'source'  => array( 'scope_id' => $page_id ),
+	)
+);
+update_option(
+	\DX_UI\Chrome\Footer_Template::OPTION,
+	array(
+		'template' => '<footer>Previous footer</footer>',
+		'slots'    => array(),
+		'scope'    => $page_id,
+		'page_id'  => $page_id,
+	)
+);
+wp_update_post(
+	array(
+		'ID'           => $header,
+		'post_content' => $logo( '' ),
+	)
+);
+// New content: what the page is drawn with is not taken from what this request cached for the old one.
+$again = $body . '<!-- wp:paragraph --><p>Imported again.</p><!-- /wp:paragraph -->';
+wp_update_post(
+	array(
+		'ID'           => $page_id,
+		'post_content' => $again,
+	)
+);
+$drawn = Page_Chrome::added( $page_id, $again );
+$expect( 'the page is drawn with the installed header and footer (as on a re-import)', $drawn['header'] === \DX_UI\Chrome\Site_Header_Block::MARKUP && $drawn['footer'] === \DX_UI\Chrome\Site_Footer_Block::MARKUP, $drawn );
+$parts   = array(
+	'header' => $header,
+	'footer' => $footer_part,
+);
+$pending = method_exists( Page_Chrome::class, 'with_parts' );
+$read    = $pending ? Page_Chrome::with_parts( $parts, static fn() => Page_Chrome::as_read( $page_id, $again ) ) : Page_Chrome::as_read( $page_id, $again );
+$expect( 'the checks read the header and footer this import saved', str_contains( $read['markup'], 'dxui-header-' . $key ) && str_contains( $read['markup'], 'dxui-footer-' . $key ), $read['markup'] );
+$audit  = $pending ? Page_Chrome::with_parts( $parts, static fn() => ( new Import_Audit() )->page( $page_id ) ) : ( new Import_Audit() )->page( $page_id );
+$images = array_values( array_filter( $audit['findings'], static fn( $f ) => $f['check'] === 'image-sources' ) );
+$expect( '…so the audit reports this import\'s header logo with no picture', count( $images ) === 1, $audit['findings'] );
+$expect( '…and nothing else reads them: the page is still drawn with the installed ones', ! str_contains( Page_Chrome::as_read( $page_id, $again )['markup'], 'dxui-header-' . $key ) );
+$expect( 'an import that made no header leaves the installed one to be read', ! $pending || ! str_contains( Page_Chrome::with_parts( array( 'footer' => $footer_part ), static fn() => Page_Chrome::as_read( $page_id, $again ) )['markup'], 'dxui-header-' . $key ) );
+$put_back();
+delete_post_meta( $page_id, Page_Chrome::MODE_META );
+wp_update_post(
+	array(
+		'ID'           => $header,
+		'post_content' => $logo( 'https://example.test/header-logo.png' ),
+	)
+);
 
 echo "\nThe coverage report\n";
 $coverage = ( new Design_Coverage() )->measure( array( 'source_html' => '<header><img src="a.png"></header><main><p>Body</p></main><footer><img src="b.png"></footer>' ), $page_id );

@@ -60,6 +60,9 @@ final class Page_Chrome {
 	/** @var array<string, array{header: string, footer: string}> post id|content fingerprint => what is added (missing()). */
 	private static array $missing = array();
 
+	/** @var array<string, int> 'header' / 'footer' => the part an import saved and has yet to install, while its checks run (with_parts()). */
+	private static array $pending = array();
+
 	public function register(): void {
 		// Before do_blocks (9): inject block comments so they render inside Page_Scope (20).
 		add_filter( 'the_content', array( self::class, 'inject' ), 8 );
@@ -209,8 +212,42 @@ final class Page_Chrome {
 			'header' => '',
 			'footer' => '',
 		);
+		foreach ( self::$pending as $area => $part ) {
+			$site = $area === 'header' ? Site_Header_Block::MARKUP : Site_Footer_Block::MARKUP;
+			$slug = ( $areas[ $area ] ?? '' ) === $site ? (string) get_post_field( 'post_name', $part ) : '';
+			if ( $slug !== '' ) {
+				$areas[ $area ] = '<!-- wp:template-part ' . wp_json_encode(
+					array(
+						'slug' => $slug,
+						'area' => $area,
+					)
+				) . ' /-->';
+			}
+		}
 
 		return self::readable( $areas, $post_id );
+	}
+
+	/**
+	 * $read run with the header and footer an import saved standing in for the site's header and footer blocks, for as_read(). An
+	 * import that installs them checks its pages (Import_Audit, Design_Coverage) before its install step, and on a re-import Menus and
+	 * Widgets still hold the previous import's: the pages are to be drawn with these parts' markup once it runs. An area the import
+	 * made no part for is read as it is drawn now.
+	 *
+	 * @param array<string, int> $parts 'header' / 'footer' => the part's post id, 0 for none.
+	 * @return mixed What $read returns.
+	 */
+	public static function with_parts( array $parts, callable $read ) {
+		$before        = self::$pending;
+		self::$pending = array_filter(
+			array_map( 'intval', array_intersect_key( $parts, array_flip( array( 'header', 'footer' ) ) ) ),
+			static fn( int $id ): bool => $id > 0
+		);
+		try {
+			return $read();
+		} finally {
+			self::$pending = $before;
+		}
 	}
 
 	/**
