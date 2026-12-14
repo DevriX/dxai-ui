@@ -692,10 +692,7 @@ final class Source_Compiler {
 
 		$is_dc   = $path !== '' && $this->is_dc_html( $path, $full );
 		$scripts = $is_dc ? '' : $this->scripts_from_html( $full, $sources );
-		$html    = $is_dc ? $this->normalize_dc_html( $full ) : $full;
-		if ( preg_match( '/<body[^>]*>([\s\S]*?)<\/body>/i', $html, $m ) ) {
-			$html = $m[1];
-		}
+		$html    = self::body_of( $is_dc ? $this->normalize_dc_html( $full ) : $full );
 
 		/*
 		 * The body's own children are the structures, read from the DOM the
@@ -867,6 +864,113 @@ final class Source_Compiler {
 			'wrapper_class'    => $wrapper_class,
 			'wrapper_style'    => $wrapper_style,
 		);
+	}
+
+	/**
+	 * The markup of a document's body, where a browser finds it.
+	 *
+	 * The tags are looked for outside comments and the text of script, style, title, textarea and the other elements whose
+	 * content is text: a `document.write('</body>')` or an old `<!-- </body> -->` no longer ends the page there, and a
+	 * `<body>` in a comment of the head does not start it. A document without a `<body>` tag (valid HTML) starts its body
+	 * where its head ends: after `</head>`, or after the title, meta, link, base, style and script that open it, so the
+	 * title is not read as the page's first band and the header after it stays the site's. Markup that is not a whole
+	 * document (no doctype, `<html>` or `<head>` before its content) is the body as it is.
+	 *
+	 * In the text of a script or a style an end tag is written `<\/x>`, as JSON in a script is: the same text in a JavaScript
+	 * or CSS string. The parser the bands are read with (libxml 2.9) closes the page at a `</body>` or `</html>` even in a
+	 * script, so a `document.write('</body>')` lost every band after it, and drops any other end tag there: `"</span>"`
+	 * became `""`, `content:"</b>"` became `content:""`. The page script itself is read from the document as written
+	 * (scripts_from_html()).
+	 */
+	private static function body_of( string $html ): string {
+		$escaped = '';
+		$at      = 0;
+		foreach ( self::text_spans( $html ) as [ $from, $to, $tag ] ) {
+			if ( $tag === 'script' || $tag === 'style' ) {
+				$text     = substr( $html, $from, $to - $from );
+				$escaped .= substr( $html, $at, $from - $at ) . ( preg_replace( '/<\/(?=[A-Za-z])/', '<\\/', $text ) ?? $text );
+				$at       = $to;
+			}
+		}
+		$html = $escaped . substr( $html, $at );
+		$mask = '';
+		$at   = 0;
+		foreach ( self::text_spans( $html ) as [ $from, $to ] ) {
+			$mask .= substr( $html, $at, $from - $at ) . str_repeat( ' ', $to - $from );
+			$at    = $to;
+		}
+		$mask .= substr( $html, $at );
+		$len   = strlen( $mask );
+
+		if ( preg_match( '/<body(?=[\s\/>])[^>]*>/i', $mask, $open, PREG_OFFSET_CAPTURE ) === 1 ) {
+			$start = (int) $open[0][1] + strlen( (string) $open[0][0] );
+		} elseif ( preg_match( '/^(?:\xEF\xBB\xBF)?\s*(?:<!doctype|<html|<head)(?=[\s\/>])/i', $mask ) === 1 ) {
+			// The head's own elements, as a browser puts them in the head before the body begins.
+			$start = str_starts_with( $mask, "\xEF\xBB\xBF" ) ? 3 : 0;
+			$start += strspn( $mask, " \t\n\r\f", $start );
+			while ( $start < $len ) {
+				if ( preg_match( '/\G(?:<!doctype(?=[\s>])|<\/?(?:html|head)(?=[\s\/>])|<(?:base|basefont|bgsound|link|meta)(?=[\s\/>]))[^>]*>/i', $mask, $m, 0, $start ) === 1 ) {
+					$start += strlen( $m[0] );
+				} elseif ( preg_match( '/\G<(title|style|script|noscript|template)(?=[\s\/>])[^>]*>/i', $mask, $m, 0, $start ) === 1 ) {
+					$close = strpos( $mask, '>', self::end_tag_at( $mask, strtolower( $m[1] ), $start + strlen( $m[0] ) ) );
+					$start = $close === false ? $len : $close + 1;
+				} else {
+					break;
+				}
+				$start += strspn( $mask, " \t\n\r\f", $start );
+			}
+		} else {
+			return $html;
+		}
+		$end = $len;
+		if ( preg_match( '/<\/(?:body|html)\s*>/i', $mask, $close, PREG_OFFSET_CAPTURE, $start ) === 1 ) {
+			$end = (int) $close[0][1];
+		}
+
+		return substr( $html, $start, $end - $start );
+	}
+
+	/**
+	 * Where a document's comments and the text of its script, style, title, textarea and the other elements whose content
+	 * is text lie, in order: [ start, end, tag ] each, the tag '' for a comment (the whole comment). Read with strpos(), not
+	 * one pattern over the page: a lazy pattern over a page with a megabyte of inline script ran out of PCRE's backtracking
+	 * room and matched nothing.
+	 *
+	 * @return array<int, array{0:int, 1:int, 2:string}>
+	 */
+	private static function text_spans( string $html ): array {
+		$spans = array();
+		$len   = strlen( $html );
+		$pos   = 0;
+		while ( ( $lt = strpos( $html, '<', $pos ) ) !== false ) {
+			if ( substr( $html, $lt, 4 ) === '<!--' ) {
+				$close   = strpos( $html, '-->', $lt + 4 );
+				$pos     = $close === false ? $len : $close + 3;
+				$spans[] = array( $lt, $pos, '' );
+			} elseif ( preg_match( '/\G<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\s\/>])[^>]*>/i', $html, $m, 0, $lt ) === 1 ) {
+				$from    = $lt + strlen( $m[0] );
+				$pos     = self::end_tag_at( $html, strtolower( $m[1] ), $from );
+				$spans[] = array( $from, $pos, strtolower( $m[1] ) );
+			} else {
+				$pos = $lt + 1;
+			}
+		}
+
+		return $spans;
+	}
+
+	/** Where the end tag of an element whose content is text starts (`</script>`, `</SCRIPT >`), or the end of the document. */
+	private static function end_tag_at( string $html, string $tag, int $from ): int {
+		$after = strlen( $tag ) + 2;
+		while ( ( $at = stripos( $html, '</' . $tag, $from ) ) !== false ) {
+			$next = $html[ $at + $after ] ?? '>';
+			if ( $next === '>' || $next === '/' || ctype_space( $next ) ) {
+				return $at;
+			}
+			$from = $at + 1;
+		}
+
+		return strlen( $html );
 	}
 
 	/**
