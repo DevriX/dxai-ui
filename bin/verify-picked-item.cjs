@@ -19,7 +19,9 @@
  *   - ids: an id a copy has to itself is kept (`aria-controls` finds it), one the copies repeat is numbered per copy, and the
  *     labels, links and gradients inside a copy follow it;
  *   - controls inside the panel (a stepper's dots) are written once: the dot pressed stays on screen and keeps the focus;
- *   - what a copy cannot compute again (a `let`), or a use on the element that holds the tabs, leaves the panel as it was.
+ *   - what a copy cannot compute again (a `let`), or a use on the element that holds the tabs, leaves the panel as it was;
+ *   - other ways to write the pick: no semicolons (Prettier's `semi: false`), `LIST[active] ?? LIST[0]`, `{LIST[active].note}`
+ *     with no const, and a condition (`{d.artifacts.length > 2 && <p>…</p>}`) right inside the element that holds the tabs.
  *
  * Needs no site and no network; SKIP (exit 77) without PHP or Chrome. Exit code 1 when a check fails.
  */
@@ -189,6 +191,19 @@ ${tabs('', '\n            aria-controls={`panel-${i}`}')}
 	unsafe: page(`  let shout = d.label + "!";`, `    <section className="dossier">\n${tabs()}\n      <article className="doc" key={active}><b className="tag">{shout}</b><p className="note">{d.note}</p></article>\n    </section>`),
 	// The item on the element that holds the tabs.
 	wrapped: page('', `    <section className={\`dossier \${d.format}\`}>\n${tabs()}\n${keyedPanel}\n    </section>`),
+	// Written without semicolons (Prettier's `semi: false`, common in Lovable exports): the pick ends at the line break.
+	nosemi: page('', `    <section className="dossier">\n${tabs()}\n${keyedPanel}\n    </section>`).replace(/;\n/g, '\n'),
+	// The pick with a fallback that is never needed.
+	fallback: page('', `    <section className="dossier">\n${tabs()}\n${keyedPanel}\n    </section>`).replace('const d = DELIVERABLES[active];', 'const d = DELIVERABLES[active] ?? DELIVERABLES[0];'),
+	// No const at all: the item read straight from the list by the state, in the JSX.
+	inline: page('', `    <section className="dossier">\n${tabs()}
+      <article className="doc" key={active}>
+        <h3 className="title">{DELIVERABLES[active].label}</h3>
+        <p className="note">{DELIVERABLES[active].note}</p>
+      </article>\n    </section>`).replace('  const d = DELIVERABLES[active];\n', ''),
+	// A panel that is a condition, right inside the element that holds the tabs: shown only for the items it holds for.
+	conditional: page('', `    <section className="dossier">\n${tabs()}
+      {d.artifacts.length > 2 && <p className="many">{d.label}: {d.artifacts.length} artifacts</p>}\n    </section>`),
 };
 
 const compile = (source) => {
@@ -305,6 +320,16 @@ const SHOWN = '0,1h,2h,3h';
 	expect('a `let` made from the item: one panel, the starting item', !/dxui-on-active/.test(out.unsafe.html) && elements(out.unsafe.html, 'article', 'doc').length === 1);
 	expect('the item on the element that holds the tabs: one panel, the starting item', !/dxui-on-active/.test(out.wrapped.html) && elements(out.wrapped.html, 'article', 'doc').length === 1);
 
+	console.log('\nOther ways to write the pick');
+	const titlesOf = (html) => elements(html, 'article', 'doc').map((a) => text(elements(a, 'h3', 'title')[0] || '')).join('|');
+	const labels = ITEMS.map((i) => i.label).join('|');
+	expect('without semicolons: the panel once per item, each its own item', marks(tagsWith(out.nosemi.html, 'doc')) === SHOWN && titlesOf(out.nosemi.html) === labels, marks(tagsWith(out.nosemi.html, 'doc')) + ' ' + titlesOf(out.nosemi.html));
+	expect('DELIVERABLES[active] ?? DELIVERABLES[0]: the same', marks(tagsWith(out.fallback.html, 'doc')) === SHOWN && titlesOf(out.fallback.html) === labels, marks(tagsWith(out.fallback.html, 'doc')) + ' ' + titlesOf(out.fallback.html));
+	expect('{DELIVERABLES[active].label} with no const: the same', marks(tagsWith(out.inline.html, 'doc')) === SHOWN && titlesOf(out.inline.html) === labels, marks(tagsWith(out.inline.html, 'doc')) + ' ' + titlesOf(out.inline.html));
+	const cond = out.conditional.html;
+	expect('a condition inside the element with the tabs: the tabs written once', (cond.match(/<button\b/g) || []).length === 4, String((cond.match(/<button\b/g) || []).length));
+	expect('…and the condition written for the items it holds for (3 and 4 artifacts), the first shown', marks(tagsWith(cond, 'many')) === '0,2h', marks(tagsWith(cond, 'many')));
+
 	console.log('\nIn a browser');
 	const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'shell', args: ['--no-sandbox'] });
 	const view = await browser.newPage();
@@ -346,6 +371,22 @@ const SHOWN = '0,1h,2h,3h';
 	expect('…and the dot pressed is on screen and keeps the focus', await focusKept('.dot', 2));
 	await press('.dot', 3);
 	expect('fourth dot: DELIVERABLE 04, KPI Tree', (await visible('.num, .title')) === '04 | KPI Tree', await visible('.num, .title'));
+
+	await load(out.nosemi);
+	await press('[role="tab"]', 3);
+	expect('without semicolons, fourth tab: KPI Tree only', (await visible('.title')) === 'KPI Tree', await visible('.title'));
+
+	await load(out.inline);
+	await press('[role="tab"]', 2);
+	expect('no const, third tab: the third item\'s title and note only', (await visible('.title, .note')) === 'Asset Architecture | Site IA and paths.', await visible('.title, .note'));
+
+	await load(out.conditional);
+	expect('condition, at first: the first item has 3 artifacts, so it shows', (await visible('.many')) === 'The Roadmap: 3 artifacts', await visible('.many'));
+	await press('[role="tab"]', 1);
+	expect('…the second has 2: nothing shows', (await visible('.many')) === '', await visible('.many'));
+	await press('[role="tab"]', 2);
+	expect('…the third has 4: its own line', (await visible('.many')) === 'Asset Architecture: 4 artifacts', await visible('.many'));
+	expect('…and the tab pressed keeps the focus', await focusKept('[role="tab"]', 2));
 	expect('no script error', errors.length === 0, errors.join(' | '));
 
 	await browser.close();

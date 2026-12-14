@@ -1629,6 +1629,7 @@ final class Jsx_Compiler {
 		// `buttonvariants="__dxui_cva__"` attributes.
 		$scope   = $this->apply_default_props( $code, $scope, $props );
 		$code    = $this->select_branch( $code, $scope );
+		$code    = $this->name_inline_picks( $code, $scope );
 		$scope   = $this->bind_prelude( $code, $scope );
 		/*
 		 * `if (!body) { return null; }` — a component that bows out.
@@ -2357,8 +2358,18 @@ final class Jsx_Compiler {
 	 * @return array<string, array{source:string, state:string, list:array<int, mixed>, derive:array<int, array{kind:string, lhs:string, rhs:string}>, aliases:array<int, string>, follows:array<int, string>, unsafe:array<int, string>, controls:array<int, string>}>
 	 */
 	private function picked_items( string $prelude, array $scope ): array {
-		$out = array();
-		if ( ! preg_match_all( '/const\s+([A-Za-z_]\w*)\s*(?::[^=;\n]+)?=\s*([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)\s*\]\s*;/', $prelude, $rows, PREG_SET_ORDER ) ) {
+		$out  = array();
+		$rows = array();
+		/*
+		 * Read as the prelude's declarations, not by a pattern that wanted a `;`: Prettier's `semi: false`, common in Lovable
+		 * exports, ends them at the line break. `ITEMS[active] ?? ITEMS[0]` (or `||`) is the same pick: the item is always there.
+		 */
+		foreach ( $this->prelude_declarations( $prelude ) as $decl ) {
+			if ( $decl['kind'] === 'const' && preg_match( '/^[A-Za-z_$][\w$]*$/', $decl['lhs'] ) && preg_match( '/^([A-Za-z_$][\w$]*)\s*\[\s*([A-Za-z_$][\w$]*)\s*\](?:\s*(?:\?\?|\|\|)\s*[A-Za-z_$][\w$]*\s*\[\s*\d+\s*\])?$/', trim( $decl['rhs'] ), $pick ) ) {
+				$rows[] = array( '', $decl['lhs'], $pick[1], $pick[2] );
+			}
+		}
+		if ( $rows === array() ) {
 			return $out;
 		}
 		$by_state = array();
@@ -2384,6 +2395,74 @@ final class Jsx_Compiler {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * $code with each item the returned JSX reads straight from a list by a state (`{ITEMS[active].note}`, no const) given a name
+	 * of its own, declared just before the return: `const __dxuiPick_ITEMS_active = ITEMS[active]`. React computes both the same
+	 * way for the render, and picked_items() then finds a pick, so the panel is written per item as for `const d = ITEMS[active]`.
+	 *
+	 * Only reads inside the JSX's `{…}`, of a state the component's useState declares, from a list the module, the props or the
+	 * prelude declares; never an assignment, nor a name a callback in the JSX takes as a parameter (`rows.map((row) => row[active])`).
+	 *
+	 * @param array<string, mixed> $scope The module's names and the props.
+	 */
+	private function name_inline_picks( string $code, array $scope ): string {
+		// Where bind_prelude() ends the prelude.
+		if ( ! preg_match( '/\breturn\s*\(\s*</', $code, $hit, PREG_OFFSET_CAPTURE ) && ! preg_match( '/\breturn\s*</', $code, $hit, PREG_OFFSET_CAPTURE ) ) {
+			return $code;
+		}
+		$at      = (int) $hit[0][1];
+		$prelude = substr( $code, 0, $at );
+		if ( ! preg_match_all( '/const\s*\[\s*([A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*\]\s*=\s*(?:React\.)?useState\b/', $prelude, $states ) ) {
+			return $code;
+		}
+		$states = array_fill_keys( $states[1], true );
+		$known  = $scope;
+		foreach ( $this->prelude_declarations( $prelude ) as $decl ) {
+			$known += array_fill_keys( $decl['names'], true );
+		}
+		$jsx   = substr( $code, $at );
+		$names = array();
+		$out   = '';
+		$len   = strlen( $jsx );
+		for ( $i = 0; $i < $len; ) {
+			if ( $jsx[ $i ] !== '{' ) {
+				$out .= $jsx[ $i ];
+				++$i;
+				continue;
+			}
+			$close = $this->match_pair( $jsx, $i );
+			if ( $close < 0 ) {
+				return $code;
+			}
+			$expr  = substr( $jsx, $i, $close - $i + 1 );
+			$expr  = preg_replace_callback(
+				'/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\[\s*([A-Za-z_$][\w$]*)\s*\](?!\s*=(?!=))/',
+				static function ( array $m ) use ( $states, $known, $jsx, &$names ): string {
+					[ $all, $list, $state ] = $m;
+					$param = '/(?:\(\s*[^()]*\b(?:' . preg_quote( $list, '/' ) . '|' . preg_quote( $state, '/' ) . ')\b[^()]*\)|\b(?:' . preg_quote( $list, '/' ) . '|' . preg_quote( $state, '/' ) . '))\s*=>/';
+					if ( ! isset( $states[ $state ] ) || ! array_key_exists( $list, $known ) || isset( $states[ $list ] ) || preg_match( $param, $jsx ) === 1 ) {
+						return $all;
+					}
+					$name           = '__dxuiPick_' . $list . '_' . $state;
+					$names[ $name ] = $list . '[' . $state . ']';
+					return $name;
+				},
+				$expr
+			) ?? $expr;
+			$out  .= $expr;
+			$i     = $close + 1;
+		}
+		if ( $names === array() ) {
+			return $code;
+		}
+		$declare = '';
+		foreach ( $names as $name => $read ) {
+			$declare .= 'const ' . $name . ' = ' . $read . ";\n";
+		}
+
+		return $prelude . $declare . $out;
 	}
 
 	/**
@@ -2994,6 +3073,11 @@ final class Jsx_Compiler {
 					return $end;
 				}
 				$this->scan_refs( $src, $i + 1, $close, $names, $shadow, false, $hits, '{' );
+				// A child expression that renders elements (`{d.tags.length > 1 && <p>…</p>}`) can be a panel of its own when the
+				// element around it holds the tabs (split_pick_span()): recorded with `{` for its opening tag.
+				if ( $record && str_contains( substr( $src, $i, $close - $i ), '<' ) ) {
+					$spans[] = array( $i, $close, '{' );
+				}
 				$i = $close + 1;
 				continue;
 			}
@@ -3177,7 +3261,8 @@ final class Jsx_Compiler {
 		$around = null;
 		$keyed  = null;
 		foreach ( $spans as $span ) {
-			if ( $span[0] > $first || $span[1] < $last ) {
+			// A child expression is a panel only as a part of one that holds the tabs (split_pick_span()); elements come first.
+			if ( $span[0] > $first || $span[1] < $last || str_starts_with( $span[2], '{' ) ) {
 				continue;
 			}
 			// Spans around the same uses nest, so the one that starts last is the smallest.
@@ -3264,8 +3349,9 @@ final class Jsx_Compiler {
 	 * itself.
 	 *
 	 * @param array<string, mixed> $scope
+	 * @param bool                 $expr  The panel is a child expression (`{d.tags.length > 1 && <p>…</p>}`), cursor on its `{`.
 	 */
-	private function pick_panel( string $state, array $scope ): string {
+	private function pick_panel( string $state, array $scope, bool $expr = false ): string {
 		$group = array_filter( $this->picks, static fn( array $pick ): bool => $pick['state'] === $state );
 		$first = reset( $group );
 		$init  = (int) ( $this->state_init[ $state ] ?? 0 );
@@ -3286,13 +3372,13 @@ final class Jsx_Compiler {
 				$parts = array();
 				foreach ( $scopes as $k => $local ) {
 					$this->i     = $start;
-					$parts[ $k ] = $this->parse_element( $local );
+					$parts[ $k ] = $expr ? $this->parse_child_expr( $local ) : $this->parse_element( $local );
 				}
 				$html = $this->pick_copies( $parts, $state, $init );
 			}
 			if ( $html === null ) {
 				$this->i = $start;
-				$html    = $this->parse_element( $scope );
+				$html    = $expr ? $this->parse_child_expr( $scope ) : $this->parse_element( $scope );
 			}
 		} finally {
 			unset( $this->in_pick[ $state ] );
@@ -5258,6 +5344,10 @@ final class Jsx_Compiler {
 	private function parse_child_expr( array $scope ): string {
 		if ( $this->peek() !== '{' ) {
 			return '';
+		}
+		// A child expression that is the panel of an item a state picks: written once per item (pick_panel()).
+		if ( isset( $this->pick_panels['at'][ $this->i ] ) && ! isset( $this->in_pick[ $this->pick_panels['at'][ $this->i ] ] ) && $this->src === $this->pick_panels['src'] ) {
+			return $this->pick_panel( $this->pick_panels['at'][ $this->i ], $scope, true );
 		}
 		$brace = $this->i;
 		++$this->i;
