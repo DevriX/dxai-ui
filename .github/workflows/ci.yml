@@ -96,6 +96,20 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      # The built files (assets/js/*.min.js and the shared motion runtime, git-ignored) as a release has them, so the suites check
+      # the pages as a site gets them: without them verify-shared-runtime.php only checks that nothing is served in their place.
+      # The build needs PHP on the PATH for the runtime, and is stopped here if the runtime is not made.
+      - name: The built files
+        run: |
+          npm ci
+          npm run build
+          test -s assets/js/motion-runtime.min.js
+
       # Some suites call the site over HTTP from the CLI container, where localhost:8888 (the runner's port) is no site: there the
       # site is the WordPress container, so its address is that container's name. Only CI's development site is told so.
       - name: The site's address, as the CLI container reaches it

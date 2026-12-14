@@ -81,6 +81,7 @@ need(fs.existsSync(path.join(DST, 'assets/vendor/lucide.min.js')), 'the icon run
 need(fs.existsSync(path.join(DST, 'assets/js/motion-runtime.min.js')), 'the shared motion runtime ships (assets/js/motion-runtime.min.js, from npm run build: without it every page loads its own copy; the build needs php on the PATH)');
 need(fs.existsSync(path.join(DST, 'assets/js/interactivity.min.js')), 'the minified scripts ship (assets/js/*.min.js, from npm run build)');
 need(fs.existsSync(path.join(DST, 'assets/vendor/lucide-icons.php')), 'the icon data ships (assets/vendor/lucide-icons.php: Blocks\\Lucide_Icons draws a page\'s icons from it; without it every page with icons loads Lucide again)');
+need(fs.existsSync(path.join(DST, 'assets/vendor/lucide-LICENSE.txt')), 'Lucide\'s licence ships with Lucide and the icons made from it (assets/vendor/lucide-LICENSE.txt, ISC and MIT)');
 const un = read('uninstall.php');
 need(!/wp_delete_post\s*\(/.test(un), 'uninstall.php never deletes posts');
 need(/dx_ui_keep_runtime/.test(un), 'uninstall.php keeps the runtime');

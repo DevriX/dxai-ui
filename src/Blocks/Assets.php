@@ -640,8 +640,9 @@ final class Assets {
 	private function enqueue_lucide( string $content ): string {
 		// Every icon the page has is drawn into its HTML as it renders (Lucide_Icons): no 373 KB script for them. One the
 		// server cannot draw — or one a part this scan does not see — is still drawn in the browser: the runtime loads Lucide
-		// from window.dxuiLucideUrl when an `<i data-lucide>` is left on the page.
-		if ( ! Lucide_Icons::needs_script( $content ) ) {
+		// from window.dxuiLucideUrl when an `<i data-lucide>` is left on the page. A page that shows no design gets no icon drawn by
+		// the server (Lucide_Icons::draws_here()): there every icon needs Lucide.
+		if ( Lucide_Icons::draws_here() ? ! Lucide_Icons::needs_script( $content ) : false === stripos( $content, 'data-lucide' ) ) {
 			return '';
 		}
 		$src = self::lucide_src();
