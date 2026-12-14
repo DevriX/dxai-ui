@@ -13,12 +13,17 @@ use DX_UI\Support\Upload_Paths;
 
 /**
  * A stored library is a folder under uploads/dx-ui/templates/<slug>/: `template.json` (what it is: label, themes, what it extends,
- * its sources, the last build's report), `exports/` (the files uploaded, kept as they came: the library is built from all of them,
- * again, every time), `library.json` and `blocks/` (what Layout_Builder made of them). It is a template (Template::all()): a site whose
- * theme it names takes its sections, before the built-in one's; one that extends the built-in template has its sections too.
+ * its sources, the last build's report), `exports/` (the files uploaded, kept as they came, under a name of the library's own: the
+ * library is built from all of them, again, every time), `library.json` and `blocks/` (what Layout_Builder made of them). It is a
+ * template (Template::all()): a site whose theme it names takes its sections, before the built-in one's; one that extends the built-in
+ * template has its sections too.
  *
  * The uploaded files are another site's data: never run, only read as blocks (Layout_Builder keeps nothing of a form, a script, an
- * iframe, a name, a number, a picture), and only by an administrator.
+ * iframe, a name, a number, a picture), and only by an administrator. The folder is in the uploads, which the web server serves, and
+ * nothing in it is ever asked for by address: so an export is kept as `01-export.xml` or `01-export.html`, by what it was read to be,
+ * never under the name it came with (`x.php` holding a line of block markup was kept as `01-x.php`, and the web server ran it), and
+ * the folder has an index.php and an .htaccess that refuses every request (secure()). On nginx the .htaccess means nothing; there the
+ * names are what keeps a file from being run.
  */
 final class Library_Store {
 
@@ -27,6 +32,12 @@ final class Library_Store {
 
 	/** The most an export may be. */
 	public const MAX_BYTES = 25 * 1024 * 1024;
+
+	/** Whether the libraries stored before their folders were secured (secure()) have been: '1' once they have. */
+	public const SECURED_OPTION = 'dx_ui_libraries_secured';
+
+	/** The .htaccess of a library's folder: no request is answered from it (Apache 2.4, and 2.2). */
+	private const DENY_RULES = "# DX-UI team library: read by the plugin from disk, never served.\n<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tOrder deny,allow\n\tDeny from all\n</IfModule>\n";
 
 	/** @var array<string, array<string, mixed>>|null */
 	private static ?array $memo = null;
@@ -123,7 +134,7 @@ final class Library_Store {
 			return new \WP_Error( 'dx_ui_library_extends', __( 'There is no such template to extend.', 'dx-ui' ) );
 		}
 		$dir = self::dir( $slug );
-		if ( $dir === '' || ! wp_mkdir_p( $dir . '/exports' ) || ! wp_mkdir_p( $dir . '/blocks' ) ) {
+		if ( $dir === '' || ! wp_mkdir_p( $dir . '/exports' ) || ! wp_mkdir_p( $dir . '/blocks' ) || ! self::guard( $dir ) ) {
 			return new \WP_Error( 'dx_ui_library_dir', __( 'The uploads folder cannot be written.', 'dx-ui' ) );
 		}
 		$meta = array(
@@ -144,7 +155,8 @@ final class Library_Store {
 
 	/**
 	 * An export added to a library: a WordPress export (WXR) or a file of block markup (the editor's code view), read to see what it is,
-	 * kept under exports/ as it came. Nothing is built here (build()).
+	 * kept under exports/ as it came, under export_name() (the name it came with is only the record's `name`). Nothing is built here
+	 * (build()).
 	 *
 	 * @param string $tmp  The file as uploaded (or anywhere on disk).
 	 * @param string $name Its name, for the record and the kind.
@@ -174,10 +186,13 @@ final class Library_Store {
 		if ( $kind === '' || $pages === 0 ) {
 			return new \WP_Error( 'dx_ui_library_kind', __( 'The file is neither a WordPress export with pages in it nor a file of block markup.', 'dx-ui' ) );
 		}
+		if ( ! self::secure( $slug ) ) {
+			return new \WP_Error( 'dx_ui_library_copy', __( 'The file could not be kept.', 'dx-ui' ) );
+		}
 		$safe = sanitize_file_name( $name );
 		$safe = $safe !== '' ? $safe : 'export.' . ( $kind === 'wxr' ? 'xml' : 'html' );
 		$n    = count( (array) $lib['sources'] ) + 1;
-		$file = sprintf( '%02d-%s', $n, $safe );
+		$file = self::export_name( $n, $kind );
 		$dest = self::dir( $slug ) . '/exports/' . $file;
 		if ( ! copy( $tmp, $dest ) ) {
 			return new \WP_Error( 'dx_ui_library_copy', __( 'The file could not be kept.', 'dx-ui' ) );
@@ -204,6 +219,7 @@ final class Library_Store {
 	 * @return array<string, mixed>|\WP_Error The library, with the report.
 	 */
 	public static function build( string $slug ) {
+		self::secure( $slug );
 		$lib = self::get( $slug );
 		if ( $lib === null ) {
 			return new \WP_Error( 'dx_ui_library_none', __( 'There is no such library.', 'dx-ui' ) );
@@ -314,6 +330,91 @@ final class Library_Store {
 	/** @param array<string, mixed> $meta */
 	private static function write_meta( string $slug, array $meta ): void {
 		file_put_contents( self::dir( $slug ) . '/template.json', wp_json_encode( $meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+	}
+
+	/**
+	 * The name an export is kept under: its number and what it was read to be, `01-export.xml` for a WordPress export and
+	 * `01-export.html` for block markup. Never the name it came with, which could end in .php (see the class).
+	 */
+	private static function export_name( int $n, string $kind ): string {
+		return sprintf( '%02d-export.%s', $n, $kind === 'wxr' ? 'xml' : 'html' );
+	}
+
+	/**
+	 * A library's folder as it must be in the uploads: its index.php and .htaccess (guard()), and each export under export_name(), its
+	 * record saying so. A library kept before this may have an export under the name it came with (`01-x.php`): it is renamed, never
+	 * read or run. Only a stored library, only inside the libraries folder.
+	 *
+	 * @return bool Whether the folder is guarded and every export it records is kept under its own name.
+	 */
+	public static function secure( string $slug ): bool {
+		$slug = sanitize_key( $slug );
+		$dir  = self::dir( $slug );
+		if ( $slug === '' || $dir === '' || ! is_readable( $dir . '/template.json' ) || ! str_starts_with( wp_normalize_path( $dir ), wp_normalize_path( self::dir() ) . '/' ) ) {
+			return false;
+		}
+		$ok              = self::guard( $dir );
+		$meta            = self::read_meta( $slug );
+		$meta['sources'] = array_values( (array) ( $meta['sources'] ?? array() ) );
+		$changed         = false;
+		foreach ( $meta['sources'] as $i => $source ) {
+			$was  = basename( (string) ( $source['file'] ?? '' ) );
+			$want = self::export_name( $i + 1, (string) ( $source['kind'] ?? '' ) );
+			if ( $was === $want ) {
+				continue;
+			}
+			$from = $dir . '/exports/' . $was;
+			$to   = $dir . '/exports/' . $want;
+			if ( $was === '' || ! is_file( $from ) ) {
+				continue; // Nothing on disk to run (build() passes it over).
+			}
+			if ( file_exists( $to ) || ! rename( $from, $to ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+				$ok = false;
+				continue;
+			}
+			$meta['sources'][ $i ]['file'] = $want;
+			$changed                       = true;
+		}
+		if ( $changed ) {
+			self::write_meta( $slug, $meta );
+			self::reset();
+		}
+
+		return $ok;
+	}
+
+	/**
+	 * Every stored library secured (secure()), once: run on admin_init until it has been done, so a library kept before an export's name
+	 * was its own is not left with a file the web server would run.
+	 */
+	public static function secure_all(): void {
+		if ( (string) get_option( self::SECURED_OPTION, '' ) === '1' || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$ok = true;
+		foreach ( array_keys( self::all() ) as $slug ) {
+			$ok = self::secure( (string) $slug ) && $ok;
+		}
+		if ( $ok ) {
+			update_option( self::SECURED_OPTION, '1', false );
+		}
+	}
+
+	/** The index.php and the .htaccess of a library's folder, and an index.php in each of its two folders. */
+	private static function guard( string $dir ): bool {
+		$ok = true;
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		foreach ( array( '', '/exports', '/blocks' ) as $sub ) {
+			if ( is_dir( $dir . $sub ) && ! is_file( $dir . $sub . '/index.php' ) ) {
+				$ok = false !== file_put_contents( $dir . $sub . '/index.php', "<?php // Silence is golden.\n" ) && $ok;
+			}
+		}
+		if ( ! is_file( $dir . '/.htaccess' ) || (string) file_get_contents( $dir . '/.htaccess' ) !== self::DENY_RULES ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			$ok = false !== file_put_contents( $dir . '/.htaccess', self::DENY_RULES ) && $ok;
+		}
+		// phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		return $ok;
 	}
 
 	/** A folder and everything under it, removed. */

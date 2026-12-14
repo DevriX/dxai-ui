@@ -344,8 +344,8 @@ Converters, in the order they run.
 
 `dx_ui_network_activation_sites`: how many sites of the network a network-wide (de)activation goes through, at most (500).
 
-- `src/Plugin.php:227` — value and arguments: `500`
-- `src/Plugin.php:339` — value and arguments: `500`
+- `src/Plugin.php:229` — value and arguments: `500`
+- `src/Plugin.php:341` — value and arguments: `500`
 - `src/Support/Runtime.php:95` — value and arguments: `500`
 
 ### dx_ui_new_page_status

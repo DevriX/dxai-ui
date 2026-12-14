@@ -116,6 +116,8 @@ final class Plugin {
 		// The pages made for a design carry a key, so an import of another design never takes them.
 		if ( ! $render_only ) {
 			add_action( 'admin_init', array( \DX_UI\Pages\Team_Pages::class, 'upgrade' ), 42 );
+			// The team libraries kept before their folders were secured: an export under its own name, the folder closed to requests.
+			add_action( 'admin_init', array( \DX_UI\Pages\Library_Store::class, 'secure_all' ), 43 );
 			// … and wear the Home's header and footer as the Home has them: when the Home changes them, they change.
 			( new \DX_UI\Pages\Team_Chrome() )->register();
 		}
