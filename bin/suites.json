@@ -57,6 +57,7 @@
 		{ "file": "verify-page-recipes.php", "group": "ci" },
 		{ "file": "verify-page-weight.php", "group": "ci" },
 		{ "file": "verify-picture-block.php", "group": "ci" },
+		{ "file": "verify-html-tables.php", "group": "ci" },
 		{ "file": "verify-rest-routes.php", "group": "ci" },
 		{ "file": "verify-section-blueprints.php", "group": "ci" },
 		{ "file": "verify-site-pages.php", "group": "ci" },

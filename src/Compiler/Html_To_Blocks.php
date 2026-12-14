@@ -3355,16 +3355,13 @@ final class Html_To_Blocks {
 		 * carrying its own class keeps its source HTML; a plain one becomes an
 		 * editable block, which is strictly better than raw markup.
 		 */
-		if ( $class !== '' ) {
+		if ( $class !== '' || ! $this->table_fits_block( $el ) ) {
 			return $this->html_block( $this->outer( $el ) );
 		}
 
 		$head  = $this->table_section( $el, 'thead' );
-		$body  = $this->table_section( $el, 'tbody' );
+		$body  = $this->table_body( $el );
 		$foot  = $this->table_section( $el, 'tfoot' );
-		if ( $head === array() && $body === array() && $foot === array() ) {
-			$body = $this->table_rows( $el );
-		}
 		if ( $head === array() && $body === array() && $foot === array() ) {
 			return $this->html_block( $this->outer( $el ) );
 		}
@@ -3392,6 +3389,87 @@ final class Html_To_Blocks {
 	}
 
 	/**
+	 * Whether core/table holds all of a table: it writes its rows and cells with colspan, rowspan and a header cell's scope, and
+	 * nothing else. A table with an attribute of its own (`style`, `id`, `border`), a caption or columns (`<colgroup>`), or a section,
+	 * row or cell carrying one (`<td class="hl" style="color:red">`) is kept as it was written, as a table with a class is: as a block
+	 * it lost all of that.
+	 */
+	private function table_fits_block( \DOMElement $table ): bool {
+		$bare = static function ( \DOMElement $el, array $allowed = array() ): bool {
+			foreach ( $el->attributes ?? array() as $attr ) {
+				if ( ! in_array( strtolower( $attr->name ), $allowed, true ) && ! ( strtolower( $attr->name ) === 'class' && trim( $attr->value ) === '' ) ) {
+					return false;
+				}
+			}
+
+			return true;
+		};
+		$only = static function ( \DOMElement $el, array $tags ): bool {
+			foreach ( $el->childNodes as $child ) {
+				if ( $child instanceof \DOMElement ? ! in_array( strtolower( $child->tagName ), $tags, true ) : ( $child instanceof \DOMText && trim( $child->textContent ) !== '' ) ) {
+					return false;
+				}
+			}
+
+			return true;
+		};
+		if ( ! $bare( $table ) || ! $only( $table, array( 'thead', 'tbody', 'tfoot', 'tr' ) ) ) {
+			return false;
+		}
+		foreach ( $table->childNodes as $part ) {
+			if ( ! $part instanceof \DOMElement ) {
+				continue;
+			}
+			$rows = strtolower( $part->tagName ) === 'tr' ? array( $part ) : iterator_to_array( $part->childNodes );
+			if ( strtolower( $part->tagName ) !== 'tr' && ( ! $bare( $part ) || ! $only( $part, array( 'tr' ) ) ) ) {
+				return false;
+			}
+			foreach ( $rows as $row ) {
+				if ( ! $row instanceof \DOMElement ) {
+					continue;
+				}
+				if ( ! $bare( $row ) || ! $only( $row, array( 'td', 'th' ) ) ) {
+					return false;
+				}
+				foreach ( $row->childNodes as $cell ) {
+					if ( $cell instanceof \DOMElement && ! $bare( $cell, strtolower( $cell->tagName ) === 'th' ? array( 'colspan', 'rowspan', 'scope' ) : array( 'colspan', 'rowspan' ) ) ) {
+						return false;
+					}
+				}
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * The body's rows, in the order the page has them: a `<tbody>`'s, and rows written straight in the table, which a browser puts in
+	 * a body of its own (a `<thead>` and then bare `<tr>` rows is valid HTML). DOMDocument adds no `<tbody>`, and only a table with
+	 * nothing but bare rows used to keep them.
+	 *
+	 * @return array<int, array{cells: array<int, array<string, mixed>>}>
+	 */
+	private function table_body( \DOMElement $table ): array {
+		$rows = array();
+		foreach ( $table->childNodes as $child ) {
+			if ( ! $child instanceof \DOMElement ) {
+				continue;
+			}
+			$tag = strtolower( $child->tagName );
+			if ( $tag === 'tbody' ) {
+				$rows = array_merge( $rows, $this->table_rows( $child ) );
+			} elseif ( $tag === 'tr' ) {
+				$row = $this->table_row( $child );
+				if ( $row !== null ) {
+					$rows[] = $row;
+				}
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
 	 * @return array<int, array{cells: array<int, array<string, mixed>>}>
 	 */
 	private function table_section( \DOMElement $table, string $tag ): array {
@@ -3415,39 +3493,50 @@ final class Html_To_Blocks {
 			if ( ! $child instanceof \DOMElement || strtolower( $child->tagName ) !== 'tr' ) {
 				continue;
 			}
-			$cells = array();
-			foreach ( $child->childNodes as $cell ) {
-				if ( ! $cell instanceof \DOMElement ) {
-					continue;
-				}
-				$tag = strtolower( $cell->tagName );
-				if ( $tag !== 'td' && $tag !== 'th' ) {
-					continue;
-				}
-				$item = array(
-					'content' => $this->inner( $cell ),
-					'tag'     => $tag,
-				);
-				$colspan = $cell->getAttribute( 'colspan' );
-				$rowspan = $cell->getAttribute( 'rowspan' );
-				$scope   = $cell->getAttribute( 'scope' );
-				if ( $colspan !== '' ) {
-					$item['colspan'] = $colspan;
-				}
-				if ( $rowspan !== '' ) {
-					$item['rowspan'] = $rowspan;
-				}
-				if ( $scope !== '' ) {
-					$item['scope'] = $scope;
-				}
-				$cells[] = $item;
-			}
-			if ( $cells !== array() ) {
-				$rows[] = array( 'cells' => $cells );
+			$row = $this->table_row( $child );
+			if ( $row !== null ) {
+				$rows[] = $row;
 			}
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * One `<tr>` as core/table keeps it, or null when it has no cell.
+	 *
+	 * @return array{cells: array<int, array<string, mixed>>}|null
+	 */
+	private function table_row( \DOMElement $tr ): ?array {
+		$cells = array();
+		foreach ( $tr->childNodes as $cell ) {
+			if ( ! $cell instanceof \DOMElement ) {
+				continue;
+			}
+			$tag = strtolower( $cell->tagName );
+			if ( $tag !== 'td' && $tag !== 'th' ) {
+				continue;
+			}
+			$item    = array(
+				'content' => $this->inner( $cell ),
+				'tag'     => $tag,
+			);
+			$colspan = $cell->getAttribute( 'colspan' );
+			$rowspan = $cell->getAttribute( 'rowspan' );
+			$scope   = $cell->getAttribute( 'scope' );
+			if ( $colspan !== '' ) {
+				$item['colspan'] = $colspan;
+			}
+			if ( $rowspan !== '' ) {
+				$item['rowspan'] = $rowspan;
+			}
+			if ( $scope !== '' ) {
+				$item['scope'] = $scope;
+			}
+			$cells[] = $item;
+		}
+
+		return $cells !== array() ? array( 'cells' => $cells ) : null;
 	}
 
 	/**
