@@ -64,26 +64,40 @@ final class Lucide_Icons {
 	 * @return mixed
 	 */
 	public function render_block( $content ) {
-		if ( ! is_string( $content ) || false === stripos( $content, 'data-lucide' ) || is_admin() || self::is_rest() ) {
+		if ( ! is_string( $content ) || false === stripos( $content, 'data-lucide' ) || is_admin() || self::is_rest() || ! self::draws_here() ) {
 			return $content;
 		}
 
 		return self::draw( $content );
 	}
 
-	/** $html with every `<i data-lucide>` whose icon is known replaced by its <svg>. */
+	/**
+	 * Whether the page being viewed shows a design, where the server draws its icons: a design's own page or a page on a canvas
+	 * template, or an ordinary page holding blocks copied from a design (Design_Attach). Anywhere else an icon is left as it was
+	 * saved, and Lucide draws it in the browser (Assets::enqueue_lucide()).
+	 */
+	public static function draws_here(): bool {
+		if ( ! is_singular() ) {
+			return false;
+		}
+		$id = (int) get_queried_object_id();
+
+		return $id > 0 && ( \DX_UI\Theme\Blank_Template::is_design_page( $id ) || \DX_UI\Theme\Blank_Template::is_canvas( $id ) || \DX_UI\Structures\Design_Attach::source_for( $id ) > 0 );
+	}
+
+	/** $html with every `<i data-lucide>` whose icon is known replaced by its <svg>; as it was when the pattern cannot run. */
 	public static function draw( string $html ): string {
 		if ( false === stripos( $html, 'data-lucide' ) || self::icons() === array() ) {
 			return $html;
 		}
 
-		return (string) preg_replace_callback(
+		return preg_replace_callback(
 			self::ELEMENT,
 			static function ( array $m ): string {
 				return self::svg( (string) $m[1] ) ?? $m[0];
 			},
 			$html
-		);
+		) ?? $html;
 	}
 
 	/**

@@ -9,7 +9,8 @@
  * Lucide makes of it in a browser (bin/verify-lucide-parity.cjs checks that) — comes out of the server with the same
  * attributes in the same order and the same shapes, and a name Lucide lacks is left for the browser; the icon data is the
  * bundled Lucide's; a page whose icons are all drawn does not load Lucide, one with an icon the server cannot draw does; the
- * editor and the REST API get the markup as saved. Fixture pages are removed when the suite ends, however it ends.
+ * editor and the REST API get the markup as saved; a page that shows no design is not drawn on (it loads Lucide); and when PCRE
+ * gives up, the markup is left as it was. Fixture pages are removed when the suite ends, however it ends.
  *
  * @package DX_UI
  */
@@ -83,22 +84,24 @@ $expect( 'not for icons already drawn', ! Lucide_Icons::needs_script( Lucide_Ico
 $expect( 'yes for a name this Lucide lacks', Lucide_Icons::needs_script( '<i data-lucide="mail"></i><i data-lucide="not-an-icon-xyz"></i>' ) );
 $expect( 'yes for `data-lucide` on another element (Lucide draws it; the server does not)', Lucide_Icons::needs_script( '<span data-lucide="mail"></span>' ) );
 
-echo "\nAs a page renders\n";
-$block = '<!-- wp:html --><p><i data-lucide="mail" class="h-4 w-4"></i> Mail us</p><!-- /wp:html -->';
-$front = do_blocks( $block );
-$expect( 'the front end gets the <svg>', str_contains( $front, '<svg ' ) && str_contains( $front, 'lucide lucide-mail h-4 w-4' ) && ! str_contains( $front, '<i ' ), $front );
-set_current_screen( 'dashboard' );
-$admin = do_blocks( $block );
-$GLOBALS['current_screen'] = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
-$expect( 'the admin (the editor\'s previews) gets the markup as saved', str_contains( $admin, '<i data-lucide="mail"' ) && ! str_contains( $admin, '<svg' ), $admin );
+echo "\nWhen the pattern cannot run\n";
+// PCRE gives up (here: its backtrack limit at 1): the markup is left as it was, never emptied.
+$limit = ini_get( 'pcre.backtrack_limit' );
+ini_set( 'pcre.backtrack_limit', '1' ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- put back below.
+$given = '<a class="btn">Go <i data-lucide="arrow-right" class="h-4 w-4"></i></a>';
+$kept  = Lucide_Icons::draw( $given );
+ini_set( 'pcre.backtrack_limit', (string) $limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+$expect( 'the block keeps its markup, its icon for the browser to draw', $kept === $given, $kept );
 
-$page  = static function ( string $content ) use ( &$posts ): int {
+$page  = static function ( string $content, bool $design = true ) use ( &$posts ): int {
 	$id      = (int) wp_insert_post(
 		array(
 			'post_type'    => 'page',
 			'post_status'  => 'publish',
 			'post_title'   => 'Lucide icons fixture',
 			'post_content' => $content,
+			// A design's page, as an import makes it; or an ordinary page of the site.
+			'meta_input'   => $design ? array( '_dx_ui_generated_page' => '1' ) : array(),
 		)
 	);
 	$posts[] = $id;
@@ -112,10 +115,28 @@ $visit = static function ( int $id ): void {
 	$GLOBALS['post']         = get_post( $id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 	( new Assets() )->maybe_enqueue_page_assets();
 };
+
+echo "\nAs a page renders\n";
+$block    = '<!-- wp:html --><p><i data-lucide="mail" class="h-4 w-4"></i> Mail us</p><!-- /wp:html -->';
+$design   = $page( $block );
+$ordinary = $page( $block, false );
+$visit( $design );
+$front = do_blocks( $block );
+$expect( 'a design\'s page gets the <svg>', str_contains( $front, '<svg ' ) && str_contains( $front, 'lucide lucide-mail h-4 w-4' ) && ! str_contains( $front, '<i ' ), $front );
+$expect( '…and does not load Lucide (373 KB) for it', ! wp_script_is( 'dx-ui-lucide', 'enqueued' ) );
+set_current_screen( 'dashboard' );
+$admin = do_blocks( $block );
+$GLOBALS['current_screen'] = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+$expect( 'the admin (the editor\'s previews) gets the markup as saved', str_contains( $admin, '<i data-lucide="mail"' ) && ! str_contains( $admin, '<svg' ), $admin );
+$visit( $ordinary );
+$plain = do_blocks( $block );
+$expect( 'a page that shows no design gets its markup as saved: the server draws nothing there', str_contains( $plain, '<i data-lucide="mail"' ) && ! str_contains( $plain, '<svg' ), $plain );
+$expect( '…and loads Lucide, which draws the icon in the browser', wp_script_is( 'dx-ui-lucide', 'enqueued' ) );
+
 $known   = $page( '<!-- wp:html --><p><i data-lucide="mail"></i><i data-lucide="arrow-right" class="h-4 w-4"></i></p><!-- /wp:html -->' );
 $unknown = $page( '<!-- wp:html --><p><i data-lucide="mail"></i><i data-lucide="not-an-icon-xyz"></i></p><!-- /wp:html -->' );
 $visit( $known );
-$expect( 'a page whose icons are all known does not load Lucide (373 KB)', ! wp_script_is( 'dx-ui-lucide', 'enqueued' ) );
+$expect( 'a design\'s page whose icons are all known does not load Lucide', ! wp_script_is( 'dx-ui-lucide', 'enqueued' ) );
 $visit( $unknown );
 $expect( 'a page with an icon the server cannot draw loads it, as before', wp_script_is( 'dx-ui-lucide', 'enqueued' ) );
 wp_dequeue_script( 'dx-ui-lucide' );
