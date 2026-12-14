@@ -133,6 +133,9 @@ if ( ! function_exists( 'dxui_verify_cleanup' ) ) {
 		foreach ( $locations as $location => $menu_id ) {
 			if ( (int) $menu_id > 0 && ! is_nav_menu( (int) $menu_id ) ) {
 				unset( $locations[ $location ] );
+			} elseif ( (int) $menu_id === 0 && isset( $snapshot['locations'] ) && ! array_key_exists( $location, (array) $snapshot['locations'] ) ) {
+				// Deleting a menu leaves its location at 0: one the site did not have before the run goes again.
+				unset( $locations[ $location ] );
 			}
 		}
 		foreach ( (array) ( $snapshot['locations'] ?? array() ) as $location => $menu_id ) {
