@@ -43,6 +43,9 @@ final class Structure_Repository {
 	/** How many conversion snapshots of a design's Home are kept (filter dx_ui_snapshots_kept); see prune_conversions(). */
 	public const SNAPSHOTS_KEPT = 5;
 
+	/** The import a conversion snapshot is of (save_head()'s import_id), so writing it again updates it (save_conversion()). */
+	public const IMPORT_META = '_dx_ui_import_id';
+
 	/** The snapshot restore() is writing the Home again from, while it saves; 0 otherwise. */
 	private int $restoring = 0;
 
@@ -550,6 +553,8 @@ final class Structure_Repository {
 		);
 
 		return array(
+			// This import, among all of the design's: the conversion step names its snapshot by it (save_conversion()).
+			'import_id'      => wp_generate_uuid4(),
 			'created'        => $created,
 			'link_pages'     => $link_pages,
 			'path_map'       => $path_map,
@@ -911,7 +916,7 @@ final class Structure_Repository {
 			case 'conversion':
 				$created                   = (array) $run['created'];
 				$result['scope']           = (string) $run['scope'];
-				$conversion                = $this->save_conversion( $title, $result, $created );
+				$conversion                = $this->save_conversion( $title, $result, $created, (string) ( $run['import_id'] ?? '' ) );
 				$created['conversion_id'] = $conversion;
 				if ( ! empty( $created['crawl_job'] ) ) {
 					$chrome_mode = (array) $run['chrome_mode'];
@@ -2837,10 +2842,15 @@ final class Structure_Repository {
 	}
 
 	/**
+	 * The import's snapshot: a record of its own for each import (History), the oldest past snapshots_kept() pruned. Named by the
+	 * import ($import_id), so the conversion step can run twice — a round runs again when PHP stopped before its state reached the
+	 * next request — and the import still keeps one record, updated in place, with no snapshot of an earlier import pruned for it.
+	 *
 	 * @param array<string, mixed> $result
 	 * @param array<string, mixed> $created
+	 * @param string               $import_id The import (save_head()); '' for none.
 	 */
-	private function save_conversion( string $title, array $result, array $created ): int {
+	private function save_conversion( string $title, array $result, array $created, string $import_id = '' ): int {
 		// Compressed: a whole site's record is tens of MB of JSON (Conversion_Snapshot says what that cost).
 		$payload = Conversion_Snapshot::encode(
 			array(
@@ -2856,6 +2866,9 @@ final class Structure_Repository {
 		);
 		if ( $this->restoring > 0 ) {
 			$meta['_dx_ui_restored_from'] = $this->restoring;
+		}
+		if ( $import_id !== '' ) {
+			$meta[ self::IMPORT_META ] = $import_id;
 		}
 
 		$data = array(
@@ -2883,14 +2896,48 @@ final class Structure_Repository {
 		 * the imports before this one to go back to. It used to update the
 		 * page's one record in place: History showed a single row, the import
 		 * just made, and "Restore" could only write the Home again as it was.
+		 *
+		 * This import's own record, when a run of this step before wrote it, is written again in place.
 		 */
-		$id = wp_insert_post( $data, true );
+		$written = $import_id !== '' ? self::conversion_of_import( $page_id, $import_id ) : 0;
+		if ( $written > 0 ) {
+			$data['ID'] = $written;
+			$id         = wp_update_post( $data, true );
+		} else {
+			$id = wp_insert_post( $data, true );
+		}
 		if ( is_wp_error( $id ) ) {
 			return 0;
 		}
 		$this->prune_conversions( $page_id, (int) $id );
 
 		return (int) $id;
+	}
+
+	/** The snapshot an import of a design's Home already wrote, 0 for none. */
+	private static function conversion_of_import( int $page_id, string $import_id ): int {
+		$ids = get_posts(
+			array(
+				'post_type'        => Content_Types::CONVERSION,
+				'post_status'      => 'any',
+				'posts_per_page'   => 1,
+				'fields'           => 'ids',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => '_dx_ui_page_id',
+						'value' => (string) $page_id,
+					),
+					array(
+						'key'   => self::IMPORT_META,
+						'value' => $import_id,
+					),
+				),
+			)
+		);
+
+		return (int) ( $ids[0] ?? 0 );
 	}
 
 	/** How many conversion snapshots of a design's Home are kept, at least 1. */
