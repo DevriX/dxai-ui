@@ -60,5 +60,25 @@ $expect( 'a name its stylesheets style keeps its utility, escaped or not (flex, 
 $tailwind = ( new DX_UI\Compiler\Tailwind_Purger() )->compile( $markup, $own_css, 7 );
 $expect( 'a design that ran under Tailwind still gets every utility in its markup', $utility( $tailwind, 'collapse', 'visibility:collapse;' ) && $utility( $tailwind, 'pb-10', 'padding-bottom:2.5rem;' ) && $utility( $tailwind, 'size-full', 'width:100%;height:100%;' ) );
 
+// A value written in a class (`bg-[…]`) is one declaration of the design's scoped rule, and nothing more (Tailwind\Engine): markup a
+// person or an AI wrote declared `background-color:red;}html{opacity:0`, a rule of its own for the whole page.
+echo "\nA value written in a class stays in its rule\n";
+$purger  = new DX_UI\Compiler\Tailwind_Purger();
+$hostile = array( 'bg-[red;}html{opacity:0]', 'w-[10px}body{display:none]', 'text-[red;color:blue]', 'hover:bg-[red;}html{opacity:0]', 'm-[0]}html{opacity:0' );
+$sheet   = $purger->compile( '<div class="' . esc_attr( implode( ' ', array_merge( $hostile, array( 'text-[red</style><b>]', 'p-[1px<!--]', 'max-w-[(100%]' ) ) ) ) . '">x</div>', '', 7 );
+$expect( 'a value that would end the rule or the <style> makes no rule: nothing outside the scope, no html or body rule, no </style>', ! preg_match( '/\}\s*(?:html|body)\s*\{|<\/style|<!--|color:blue/i', $sheet ) && ! str_contains( $sheet, 'opacity:0' ) && ! str_contains( $sheet, 'display:none' ), (string) preg_replace( '/@keyframes.*$/s', '', $sheet ) );
+$expect( '…and each is reported as a class the engine could not resolve', array_diff( array( 'bg-[red;}html{opacity:0]', 'w-[10px}body{display:none]', 'text-[red;color:blue]' ), $purger->unresolved( '<div class="bg-[red;}html{opacity:0] w-[10px}body{display:none] text-[red;color:blue]">x</div>', '' ) ) === array() );
+$kept  = array(
+	"bg-[url('/a;b.png')]"                      => "background-image:url('/a;b.png');",
+	'bg-[url(data:image/svg+xml;utf8,<svg></svg>)]' => 'background-image:url(data:image/svg+xml;utf8,<svg></svg>);',
+	"before:content-['a;b}']"                   => "content:'a;b}';",
+	'grid-cols-[repeat(auto-fill,minmax(200px,1fr))]' => 'grid-template-columns:repeat(auto-fill,minmax(200px,1fr));',
+	'w-[calc(100%-2rem)]'                       => 'width:calc(100% - 2rem);',
+	'shadow-[0_2px_4px_rgba(0,0,0,.2)]'         => 'rgba(0,0,0,.2)',
+);
+$sheet = $purger->compile( '<div class="' . esc_attr( implode( ' ', array_keys( $kept ) ) ) . '">x</div>', '', 7 );
+$lost  = array_keys( array_filter( $kept, static fn( string $body ): bool => ! str_contains( $sheet, $body ) ) );
+$expect( 'a value with a ; or } inside quotes or brackets keeps its rule: a URL, a data: picture, content, repeat(), calc(), a shadow', $lost === array(), implode( ', ', $lost ) );
+
 echo "\n$pass passed, $fail failed\n";
 exit( $fail > 0 ? 1 : 0 );
