@@ -66,12 +66,11 @@ final class Site_Header_Block {
 	}
 
 	public function register_block(): void {
-		$file = \DX_UI\Support\Script_Files::pick( 'site-header-editor.js' );
 		wp_register_script(
 			self::SCRIPT,
-			$file['url'],
+			DX_UI_URL . 'assets/js/site-header-editor.js',
 			array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-server-side-render', 'wp-i18n', 'wp-data', 'wp-core-data' ),
-			$file['ver'],
+			(string) filemtime( DX_UI_DIR . 'assets/js/site-header-editor.js' ),
 			true
 		);
 		wp_register_style(
