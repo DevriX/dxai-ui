@@ -57,9 +57,13 @@ if ( ! function_exists( 'dxui_verify_snapshot' ) ) {
 	 * delete. Four files leaked per suite run until the snapshot covered them.
 	 *
 	 * And the menu each theme location shows, so a location an import released
-	 * during the run (Chrome\Header_Menus) is given its menu back.
+	 * during the run (Chrome\Header_Menus) is given its menu back; and the menus
+	 * there are, so one an import made (Structures\Navigation_Factory) goes
+	 * again. A menu is a term, not a post: its items went with the posts, and
+	 * the menu itself stayed, empty, on the location the import gave it. The
+	 * next suite then found the site's menus moved (verify-base-theme, in CI).
 	 *
-	 * @return array{posts: array<int, true>, files: array<string, true>, locations: array<string, int>}
+	 * @return array{posts: array<int, true>, files: array<string, true>, locations: array<string, int>, menus: array<int, true>}
 	 */
 	function dxui_verify_snapshot(): array {
 		global $wpdb;
@@ -71,6 +75,7 @@ if ( ! function_exists( 'dxui_verify_snapshot' ) ) {
 			),
 			'files'     => dxui_verify_upload_files(),
 			'locations' => array_map( 'intval', (array) get_theme_mod( 'nav_menu_locations', array() ) ),
+			'menus'     => array_fill_keys( array_map( 'intval', (array) get_terms( array( 'taxonomy' => 'nav_menu', 'hide_empty' => false, 'fields' => 'ids' ) ) ), true ),
 		);
 	}
 }
@@ -80,8 +85,8 @@ if ( ! function_exists( 'dxui_verify_cleanup' ) ) {
 	 * Delete every post created since the snapshot, and any upload orphaned by
 	 * doing so.
 	 *
-	 * @param array{posts: array<int, true>, files: array<string, true>, locations?: array<string, int>} $snapshot
-	 * @param bool                                                                                      $report Print a one-line summary.
+	 * @param array{posts: array<int, true>, files: array<string, true>, locations?: array<string, int>, menus?: array<int, true>} $snapshot
+	 * @param bool                                                                                                                $report Print a one-line summary.
 	 */
 	function dxui_verify_cleanup( array $snapshot, bool $report = true ): int {
 		global $wpdb;
@@ -99,6 +104,15 @@ if ( ! function_exists( 'dxui_verify_cleanup' ) ) {
 			}
 			if ( wp_delete_post( $id, true ) ) {
 				++$removed;
+			}
+		}
+
+		// The menus made since: gone (a snapshot taken before menus were in it leaves every menu alone).
+		if ( is_array( $snapshot['menus'] ?? null ) ) {
+			foreach ( (array) get_terms( array( 'taxonomy' => 'nav_menu', 'hide_empty' => false, 'fields' => 'ids' ) ) as $menu_id ) {
+				if ( ! isset( $snapshot['menus'][ (int) $menu_id ] ) && ! is_wp_error( wp_delete_nav_menu( (int) $menu_id ) ) ) {
+					++$removed;
+				}
 			}
 		}
 

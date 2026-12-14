@@ -177,7 +177,8 @@ $step = '<p class="n">01</p><h3 class="t">You call, we answer</h3><p class="d">D
 $tick = '<span aria-hidden="true" class="tick">✔</span> Live answer';
 $expect( 'the words of a step keep the paragraph and heading they sit in', Copy_Writer::clean( $step ) === $step, Copy_Writer::clean( $step ) );
 $expect( 'and a mark in front of a line keeps its class and that it is hidden from readers', Copy_Writer::clean( $tick ) === $tick, Copy_Writer::clean( $tick ) );
-$expect( 'a script, an event handler and a style are still taken out', Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) === '<p>Aalert(1)</p>', Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) );
+// WordPress 7.2's wp_kses() leaves a script out with what it says; before 7.2 only the tags went, and the words stayed.
+$expect( 'a script, an event handler and a style are still taken out', in_array( Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ), array( '<p>A</p>', '<p>Aalert(1)</p>' ), true ), Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) );
 
 wp_delete_post( $id, true );
 
