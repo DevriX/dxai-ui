@@ -96,14 +96,15 @@ final class Wrap_Fold {
 	}
 
 	/**
-	 * The page the editor saves (an update, an autosave): unfolded before it is written.
+	 * The page the editor saves (an update, an autosave): unfolded before it is written. unfold() looks for each of the three keys
+	 * itself: a page whose frame alone was lifted carries dxuiFrame and no dxuiWrap, and was written as the editor had it.
 	 *
 	 * @param mixed $prepared
 	 * @param mixed $request
 	 * @return mixed
 	 */
 	public static function pre_insert( $prepared, $request ) {
-		if ( is_object( $prepared ) && isset( $prepared->post_content ) && is_string( $prepared->post_content ) && str_contains( $prepared->post_content, '"' . self::KEY . '"' ) ) {
+		if ( is_object( $prepared ) && isset( $prepared->post_content ) && is_string( $prepared->post_content ) ) {
 			$prepared->post_content = self::unfold( $prepared->post_content );
 		}
 
