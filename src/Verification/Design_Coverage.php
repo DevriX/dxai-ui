@@ -961,22 +961,10 @@ final class Design_Coverage {
 				if ( $slug === '' ) {
 					continue;
 				}
-				$posts = get_posts(
-					array(
-						'post_type'      => 'wp_template_part',
-						'post_status'    => 'any',
-						'name'           => $slug,
-						'posts_per_page' => 1,
-						'fields'         => 'ids',
-					)
-				);
-				if ( $posts !== array() ) {
-					$parts[] = (string) get_post_field( 'post_content', (int) $posts[0] );
-					continue;
-				}
-				// A part that lives in the theme's own files has no post.
-				foreach ( get_block_templates( array( 'slug__in' => array( $slug ) ), 'wp_template_part' ) as $part ) {
-					$parts[] = (string) ( $part->content ?? '' );
+				// As core draws the reference: the active theme's published part, else its file (Page_Chrome::part_content()).
+				$read = \DX_UI\Chrome\Page_Chrome::part_content( $slug, is_string( $attrs['theme'] ?? null ) ? $attrs['theme'] : '' );
+				if ( null !== $read ) {
+					$parts[] = $read;
 				}
 			}
 		}

@@ -405,24 +405,35 @@ final class Document_Builder {
 	 * The header and footer the saved pages are drawn with (Page_Chrome::as_read()), not in their content: where a design keeps the
 	 * states of its menu. Each part, each block of a Home's own header and each drawn site header once, however many pages share it.
 	 *
+	 * Drawn once per header and footer: pages with the same areas, the same design scope and the same adopted Home's header are drawn
+	 * the same way (Site_Header_Block draws a page's header from those two; the site footer is the site's), so a crawl of a hundred
+	 * pages draws its site header and footer once, not a hundred times.
+	 *
 	 * @param array<int, array<string, mixed>> $pages
 	 */
 	private static function chrome_of( int $home, array $pages ): string {
 		if ( $home < 1 ) {
 			return '';
 		}
-		$seen = array();
+		$seen  = array();
+		$drawn = array();
 		foreach ( $pages as $page ) {
 			$id = (int) ( $page['id'] ?? 0 );
 			if ( $id < 1 ) {
 				continue;
 			}
-			$around = Page_Chrome::as_read( $id, (string) get_post_field( 'post_content', $id ) );
+			$areas = Page_Chrome::areas_read( $id, (string) get_post_field( 'post_content', $id ) );
+			$key   = md5( (string) wp_json_encode( $areas ) ) . '|' . (int) get_post_meta( $id, \DX_UI\Structures\Page_Scope::META, true ) . '|' . Page_Chrome::adopted( $id, 'header' );
+			if ( isset( $drawn[ $key ] ) ) {
+				continue;
+			}
+			$drawn[ $key ] = true;
+			$around        = Page_Chrome::readable( $areas, $id );
 			foreach ( parse_blocks( $around['markup'] ) as $block ) {
 				$name = (string) ( $block['blockName'] ?? '' );
 				if ( $name === 'core/template-part' ) {
 					$slug                    = (string) ( $block['attrs']['slug'] ?? '' );
-					$seen[ 'part:' . $slug ] = $slug !== '' ? (string) Page_Chrome::part_content( $slug ) : '';
+					$seen[ 'part:' . $slug ] = $slug !== '' ? (string) Page_Chrome::part_content( $slug, (string) ( $block['attrs']['theme'] ?? '' ) ) : '';
 				} elseif ( $name !== '' ) {
 					$own                  = serialize_block( $block );
 					$seen[ md5( $own ) ] = $own;

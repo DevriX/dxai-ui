@@ -539,19 +539,26 @@ final class Import_Audit {
 
 	/**
 	 * The template parts a page references, mapped to their content — or null
-	 * where the part is missing: neither a post nor a file of the theme
+	 * where core draws nothing for the reference: no published post of the
+	 * active theme and no file of it, or a reference to another theme
 	 * (Page_Chrome::part_content()).
 	 *
 	 * @return array<string, string|null>
 	 */
 	private function template_parts( string $markup ): array {
-		if ( ! preg_match_all( '/wp:template-part\s*\{[^}]*"slug"\s*:\s*"([^"]+)"/', $markup, $matches ) ) {
+		if ( ! preg_match_all( '/wp:template-part\s*(\{[^}]*"slug"\s*:\s*"[^"]+"[^}]*\})/', $markup, $matches ) ) {
 			return array();
 		}
 
 		$out = array();
-		foreach ( array_unique( $matches[1] ) as $slug ) {
-			$out[ $slug ] = \DX_UI\Chrome\Page_Chrome::part_content( $slug );
+		foreach ( $matches[1] as $json ) {
+			$attrs = json_decode( $json, true );
+			$slug  = is_array( $attrs ) && is_string( $attrs['slug'] ?? null ) ? $attrs['slug'] : '';
+			if ( $slug === '' || array_key_exists( $slug, $out ) ) {
+				continue;
+			}
+			// The theme the reference names: a part of another theme is drawn as nothing.
+			$out[ $slug ] = \DX_UI\Chrome\Page_Chrome::part_content( $slug, is_string( $attrs['theme'] ?? null ) ? $attrs['theme'] : '' );
 		}
 
 		return $out;

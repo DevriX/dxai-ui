@@ -208,6 +208,16 @@ final class Page_Chrome {
 	 * @return array{markup: string, rendered: string} See readable().
 	 */
 	public static function as_read( int $post_id, string $content ): array {
+		return self::readable( self::areas_read( $post_id, $content ), $post_id );
+	}
+
+	/**
+	 * The header and footer a check reads for a page, as block markup, before they are drawn (as_read() draws them): what the page
+	 * lacks (added()), worked out afresh, with an import's parts in place of the site's while it checks its pages (with_parts()).
+	 *
+	 * @return array{header: string, footer: string}
+	 */
+	public static function areas_read( int $post_id, string $content ): array {
 		$areas = self::composes( $post_id ) ? self::missing( $post_id, $content, true ) : array(
 			'header' => '',
 			'footer' => '',
@@ -225,7 +235,7 @@ final class Page_Chrome {
 			}
 		}
 
-		return self::readable( $areas, $post_id );
+		return $areas;
 	}
 
 	/**
@@ -283,24 +293,44 @@ final class Page_Chrome {
 	}
 
 	/**
-	 * A template part's content by its slug, as a page referencing it is drawn: its post (in any status), else the theme's file of
-	 * that name (a theme's own part has no post until it is edited); null where it is neither.
+	 * A template part's content by its slug, as core draws a reference to it (wp-includes/blocks/template-part.php): the published
+	 * post of that name for the active theme, else the active theme's file of that name; null where core draws nothing — no such
+	 * post or file, or a reference that names another theme. A part left from a previous theme, a draft or one in the trash is
+	 * not what a visitor gets, so it is not read as if it were.
+	 *
+	 * @param string $theme The theme the reference names, '' for none (the active one).
 	 */
-	public static function part_content( string $slug ): ?string {
+	public static function part_content( string $slug, string $theme = '' ): ?string {
+		$active = get_stylesheet();
+		if ( $slug === '' || ( $theme !== '' && $theme !== $active ) ) {
+			return null;
+		}
 		$found = get_posts(
 			array(
 				'post_type'      => 'wp_template_part',
-				'name'           => $slug,
-				'post_status'    => 'any',
+				// As core asks (post_name__in): with `name`, WP_Query reads a single post and leaves the theme out.
+				'post_name__in'  => array( $slug ),
+				'post_status'    => 'publish',
 				'posts_per_page' => 1,
+				'no_found_rows'  => true,
+				'tax_query'      => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+					array(
+						'taxonomy' => 'wp_theme',
+						'field'    => 'name',
+						'terms'    => $active,
+					),
+				),
 			)
 		);
 		if ( $found ) {
 			return (string) $found[0]->post_content;
 		}
-		$files = get_block_templates( array( 'slug__in' => array( $slug ) ), 'wp_template_part' );
+		if ( 0 !== validate_file( $slug ) ) {
+			return null;
+		}
+		$file = get_block_file_template( $active . '//' . $slug, 'wp_template_part' );
 
-		return $files ? (string) ( $files[0]->content ?? '' ) : null;
+		return $file instanceof \WP_Block_Template ? (string) $file->content : null;
 	}
 
 	/** Whether content carries a header or a footer of its own, in any form (see the class comment). */
