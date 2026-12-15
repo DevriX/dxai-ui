@@ -62,6 +62,10 @@ jobs:
       - name: The page runtime reveals nothing that is already on screen
         run: DXUI_PHP="$(command -v php)" node bin/verify-reveal.cjs
 
+      # A Claude Design form in steps moves on when it is submitted (Continue a submit button), and the page is not sent.
+      - name: The page runtime moves a form in steps on its submit
+        run: DXUI_PHP="$(command -v php)" node bin/verify-dc-form-steps.cjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

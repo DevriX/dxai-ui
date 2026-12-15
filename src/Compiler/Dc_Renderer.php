@@ -738,6 +738,12 @@ final class Dc_Renderer {
 				// Shown now, hidden for these values → the block is "off" for them.
 				if ( $kind === 'bool' ) {
 					$marks[] = $this->base_state_bool( $key, $sub_primary ) ? 'dxui-on-' . $key : 'dxui-off-' . $key;
+				} elseif ( null === $this->variants[ $sub_primary ]['key'] && count( $on_values ) < $this->other_values( $key, $sub_primary ) && array_filter( $on_values, static fn( $v ): bool => $v === null || is_bool( $v ) ) === array() ) {
+					// Shown at the primary value and at others too, hidden for these values only: off for each of them, so it stays
+					// for every other value — `showNext: step < 4` is on steps 1, 2 and 3, not on step 1 alone.
+					foreach ( $on_values as $v ) {
+						$marks[] = 'dxui-off-' . $key . '--' . self::slug( $v );
+					}
 				} else {
 					// Shown at the primary value, so gate on it.
 					$pv      = $this->variants[ $sub_primary ]['state'][ $key ] ?? null;
@@ -765,6 +771,19 @@ final class Dc_Renderer {
 		}
 
 		return $this->render_children_marked( $el, $loop, $sub_primary, $sub_gate, $marks );
+	}
+
+	/** How many values other than the primary one a state takes in the variants of the primary's viewport. */
+	private function other_values( string $key, int $primary ): int {
+		$mobile = $this->variants[ $primary ]['mobile'];
+		$count  = 0;
+		foreach ( $this->variants as $variant ) {
+			if ( $variant['key'] === $key && $variant['mobile'] === $mobile ) {
+				++$count;
+			}
+		}
+
+		return $count;
 	}
 
 	private function base_state_bool( string $key, int $primary ): bool {
@@ -1256,9 +1275,57 @@ final class Dc_Renderer {
 		}
 		$hover = in_array( $event, array( 'onmouseenter', 'onmouseover', 'onpointerenter', 'onfocus' ), true ) ? 'enter'
 			: ( in_array( $event, array( 'onmouseleave', 'onmouseout', 'onpointerleave', 'onblur' ), true ) ? 'leave' : '' );
-		if ( $event !== 'onclick' && $hover === '' ) {
-			return; // onChange / onInput / onSubmit: form state, no layout.
+		if ( $event === 'onsubmit' ) {
+			$this->wire_submit( $fn, $data );
+			return;
 		}
+		if ( $event !== 'onclick' && $hover === '' ) {
+			return; // onChange / onInput: form state, no layout.
+		}
+		$this->wire_patches( $fn, $hover, $classes, $data, $attrs );
+	}
+
+	/**
+	 * `<form onSubmit="{{ onSubmit }}">` whose handler stops the browser's own submit and moves the state — a form in steps, its
+	 * Continue a submit button: `(e) => { e.preventDefault(); this.setState({ step: Math.min(4, step + 1) }) }`. Without this the
+	 * button sent the form, the page reloaded, and the second step was never seen. The form is marked as a click trigger would be,
+	 * under names of its own (data-dxui-submit holds the trigger's classes, data-dxui-submit-step its data-dxui-step, …): a
+	 * `dxui-toggle-` class on the form would make every click inside it a trigger. The runtime moves the state when the form is
+	 * submitted, and stops the submit. A handler that lets the browser submit is left to it.
+	 *
+	 * @param array<string, string> $data
+	 */
+	private function wire_submit( Dc_Js_Fn $fn, array &$data ): void {
+		if ( ! $this->script->prevents_default( $fn ) ) {
+			return;
+		}
+		// The state's starting value is told by a trigger in the form (or by the step shown), not by the form.
+		$seeded  = $this->init_done;
+		$classes = array();
+		$marks   = array();
+		$attrs   = array();
+		$this->wire_patches( $fn, '', $classes, $marks, $attrs );
+		$this->init_done = $seeded;
+		$toggles         = array_values( array_filter( $classes, static fn( string $c ): bool => str_starts_with( $c, 'dxui-toggle-' ) ) );
+		if ( $toggles === array() ) {
+			return;
+		}
+		$data['data-dxui-submit'] = implode( ' ', $toggles );
+		foreach ( array( 'step', 'clamp', 'set', 'mode' ) as $name ) {
+			if ( isset( $marks[ 'data-dxui-' . $name ] ) ) {
+				$data[ 'data-dxui-submit-' . $name ] = $marks[ 'data-dxui-' . $name ];
+			}
+		}
+	}
+
+	/**
+	 * The markers a handler's state changes ask for, on the element that runs it.
+	 *
+	 * @param array<int, string>    $classes
+	 * @param array<string, string> $data
+	 * @param array<string, string> $attrs
+	 */
+	private function wire_patches( Dc_Js_Fn $fn, string $hover, array &$classes, array &$data, array &$attrs ): void {
 		$patches = $this->script->patches( $fn );
 		foreach ( $patches as $key => $descriptors ) {
 			if ( ! array_key_exists( $key, $this->base_state ) || is_array( $this->base_state[ $key ] ) ) {
@@ -1406,18 +1473,23 @@ final class Dc_Renderer {
 	 * @param array<int, mixed> $values
 	 */
 	private function text_span( string $text, array $values, int $primary ): string {
-		$maps = array();
-		$pm   = $this->variants[ $primary ]['mobile'];
+		// Every reading of a state whose words change, those equal to the first too: "Continue" at step 2 is what step 3's "Send
+		// my request" goes back to.
+		$maps    = array();
+		$changes = array();
+		$pm      = $this->variants[ $primary ]['mobile'];
 		foreach ( $values as $i => $v ) {
 			$variant = $this->variants[ $i ];
 			if ( $variant['key'] === null || $variant['mobile'] !== $pm ) {
 				continue;
 			}
 			$s = $v === null || is_bool( $v ) ? '' : Dc_Js::to_string( $v );
+			$maps[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
 			if ( $s !== $text ) {
-				$maps[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
+				$changes[ $variant['key'] ] = true;
 			}
 		}
+		$maps  = array_intersect_key( $maps, $changes );
 		$attrs = '';
 		foreach ( $maps as $key => $map ) {
 			$map[ self::machine_key( $this->base_state[ $key ] ?? null ) ] = $text;

@@ -3,7 +3,8 @@
  * runtime's state machine (Compiler\Motion_Runtime), which it mirrors mark for mark:
  *
  *   trigger   class dxui-toggle-<state>[--<value>], data-dxui-step (a relative move), data-dxui-clamp, data-dxui-set (a literal),
- *             data-dxui-mode="toggle" (off again when already on), data-dxui-init (the authored start), data-dxui-hover
+ *             data-dxui-mode="toggle" (off again when already on), data-dxui-init (the authored start), data-dxui-hover;
+ *   submit    a form's data-dxui-submit (the trigger's classes) and data-dxui-submit-step / -clamp / -set / -mode: moved when submitted
  *   target    class dxui-cls-<state>[--<value>] with data-dxui-on / data-dxui-off class lists (per state and value, per state, shared),
  *             class dxui-on-<state>[--<value>] / dxui-off-… panels (hidden, grid rows, max-height), data-dxui-text-<state> word maps,
  *             data-dxui-disabled="state:v1,v2", data-dxui-any="derived:a,b", data-dxui-scroll="state:px", data-dxui-outside="state"
@@ -223,6 +224,18 @@ const { state, actions, callbacks } = store( NS, {
 				event.preventDefault();
 			}
 		},
+		// A form whose onSubmit moves the state and stops the browser's submit: a form in steps, its Continue a submit button.
+		submit( event ) {
+			const ctx = getContext();
+			const { el } = live();
+			if ( ! el ) {
+				return;
+			}
+			if ( event ) {
+				event.preventDefault();
+			}
+			fire( ctx, el, true );
+		},
 		hoverOn() {
 			const ctx = getContext();
 			const { el } = live();
@@ -364,8 +377,9 @@ function seed( ctx, root ) {
 			}
 		} );
 		marks( el.className, 'off' ).forEach( ( mark ) => {
-			if ( ! ( mark.state in m ) && shown ) {
-				m[ mark.state ] = mark.value === null ? false : null;
+			// Shown though off for a value (`dxui-off-step--4`) says only that the state is not that value.
+			if ( ! ( mark.state in m ) && shown && mark.value === null ) {
+				m[ mark.state ] = false;
 			}
 		} );
 	} );
@@ -499,24 +513,32 @@ function words( ctx, s ) {
 	} );
 }
 
-function fire( ctx, el ) {
+// A click's trigger reads its marks from its classes and its data-dxui-*; a form's submit (`<form onSubmit>`) from its data-dxui-submit
+// and data-dxui-submit-*, and has no aria of its own to keep.
+function fire( ctx, el, submit ) {
+	const attr = submit ? 'data-dxui-submit-' : 'data-dxui-';
 	let acted = false;
-	marks( el.className, 'toggle' ).forEach( ( mark ) => {
+	marks( submit ? el.getAttribute( 'data-dxui-submit' ) : el.className, 'toggle' ).forEach( ( mark ) => {
 		if ( ! ( mark.state in ctx.m ) ) {
+			if ( submit ) {
+				return;
+			}
 			// A state nothing on the page projects (ICP Segmentation's book pages): the runtime's older handler answers for it, flipping
 			// the trigger's own aria and its chevron, and the aria of the other triggers of its group. Done the same here.
 			legacy( ctx, el, mark );
 			acted = true;
 			return;
 		}
-		const step = parseInt( el.getAttribute( 'data-dxui-step' ) || '0', 10 );
-		const set = el.getAttribute( 'data-dxui-set' );
-		const mode = el.getAttribute( 'data-dxui-mode' );
+		const step = parseInt( el.getAttribute( attr + 'step' ) || '0', 10 );
+		const set = el.getAttribute( attr + 'set' );
+		const mode = el.getAttribute( attr + 'mode' );
 		const current = ctx.m[ mark.state ];
 		let next;
 		if ( step ) {
 			// A step trigger is exempt from the runtime's machine, so its older handler flips the arrow's own aria as well.
-			legacy( ctx, el, mark );
+			if ( ! submit ) {
+				legacy( ctx, el, mark );
+			}
 			const values = ctx.o[ mark.state ] || [];
 			if ( ! values.length ) {
 				return;
@@ -526,7 +548,7 @@ function fire( ctx, el ) {
 				at = 0;
 			}
 			let to = at + step;
-			to = el.hasAttribute( 'data-dxui-clamp' ) ? Math.max( 0, Math.min( values.length - 1, to ) ) : ( ( to % values.length ) + values.length ) % values.length;
+			to = el.hasAttribute( attr + 'clamp' ) ? Math.max( 0, Math.min( values.length - 1, to ) ) : ( ( to % values.length ) + values.length ) % values.length;
 			next = values[ to ];
 		} else if ( set === 'null' ) {
 			next = null;

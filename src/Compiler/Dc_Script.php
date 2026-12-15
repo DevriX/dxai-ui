@@ -178,6 +178,11 @@ final class Dc_Script {
 		return $this->js->patches( $handler );
 	}
 
+	/** Whether a handler stops the browser's own action (`e.preventDefault()`) — see Dc_Js::prevents_default(). */
+	public function prevents_default( Dc_Js_Fn $handler ): bool {
+		return $this->js->prevents_default( $handler );
+	}
+
 	/**
 	 * What `componentDidMount()` wires the state to.
 	 *

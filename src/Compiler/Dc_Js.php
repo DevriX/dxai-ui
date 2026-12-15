@@ -38,6 +38,12 @@ namespace DX_UI\Compiler;
  */
 final class Dc_Js {
 
+	/**
+	 * The scope entry that says which state key a local name is a copy of (note_state_copies()). No JavaScript name holds a NUL, so
+	 * it never meets a variable.
+	 */
+	private const STATE_OF = "\0state-of:";
+
 	/** @var array<int, array{t: string, v: mixed, p: int}> */
 	private array $toks = array();
 	private int $i = 0;
@@ -173,6 +179,29 @@ final class Dc_Js {
 		return null;
 	}
 
+	/** Whether a handler stops the browser's own action: its body calls `preventDefault()` (`e.preventDefault()`). Read, not run. */
+	public function prevents_default( Dc_Js_Fn $fn ): bool {
+		return self::calls_method( $fn->expression ? array( $fn->body ) : $fn->body, 'preventDefault' );
+	}
+
+	/**
+	 * Whether a syntax tree holds a call of a method by this name.
+	 *
+	 * @param array<mixed> $node
+	 */
+	private static function calls_method( array $node, string $method ): bool {
+		if ( ( $node['k'] ?? null ) === 'call' && is_array( $node['f'] ?? null ) && ( $node['f']['k'] ?? null ) === 'mem' && ( $node['f']['p'] ?? null ) === $method ) {
+			return true;
+		}
+		foreach ( $node as $child ) {
+			if ( is_array( $child ) && self::calls_method( $child, $method ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	/**
 	 * Which state each `this.setState()` in a handler can produce.
 	 *
@@ -188,6 +217,13 @@ final class Dc_Js {
 	public function patches( Dc_Js_Fn $fn ): array {
 		$out   = array();
 		$calls = array();
+		// The handler's own parameters hide a state copy of the same name (`(step) => …`).
+		$env = $fn->env;
+		foreach ( $fn->params as $param ) {
+			foreach ( self::bound_names( $param['target'] ) as $name ) {
+				unset( $env[ self::STATE_OF . $name ] );
+			}
+		}
 		$this->collect_setstate( $fn->expression ? array( $fn->body ) : $fn->body, $calls );
 		foreach ( $calls as $arg ) {
 			$obj = $arg;
@@ -206,7 +242,7 @@ final class Dc_Js {
 				if ( ! is_string( $key ) ) {
 					continue;
 				}
-				$out[ $key ] = array_merge( $out[ $key ] ?? array(), $this->enumerate( $prop['v'], $fn->env, $fn->this_ref ) );
+				$out[ $key ] = array_merge( $out[ $key ] ?? array(), $this->enumerate( $prop['v'], $env, $fn->this_ref ) );
 			}
 		}
 
@@ -2348,6 +2384,10 @@ final class Dc_Js {
 	 * @param array<string, mixed> $scope
 	 */
 	private function bind( array $target, mixed $value, array &$scope, ?Dc_Js_Instance $this_ref ): void {
+		// A name bound again holds what it is given now: no copy of the state any more, unless the declaration says so again.
+		foreach ( self::bound_names( $target ) as $name ) {
+			unset( $scope[ self::STATE_OF . $name ] );
+		}
 		switch ( $target['k'] ) {
 			case 'id':
 				$scope[ (string) $target['n'] ] = $value;
@@ -2396,6 +2436,62 @@ final class Dc_Js {
 	}
 
 	/**
+	 * The names an identifier or a pattern binds.
+	 *
+	 * @param array<string, mixed> $target
+	 * @return array<int, string>
+	 */
+	private static function bound_names( array $target ): array {
+		$names = array();
+		if ( $target['k'] === 'id' ) {
+			$names[] = (string) $target['n'];
+		} elseif ( $target['k'] === 'objpat' ) {
+			foreach ( $target['props'] as $prop ) {
+				$names[] = (string) ( $prop['rest'] ?? $prop['alias'] );
+			}
+		} elseif ( $target['k'] === 'arrpat' ) {
+			foreach ( $target['items'] as $item ) {
+				if ( $item !== null ) {
+					$names[] = (string) ( $item['rest'] ?? $item['name'] );
+				}
+			}
+		}
+
+		return $names;
+	}
+
+	/**
+	 * Which local names a declaration makes copies of a state key: `const step = s.step` (as reads_state() reads `s.step`), or
+	 * `const { step } = this.state`. A handler that closes over the copy reads the state through it when it runs, so patches()
+	 * takes `Math.min(4, step + 1)` for the step forward it is, not for the number it gives at the state the page was rendered in.
+	 *
+	 * @param array<string, mixed>      $target
+	 * @param array<string, mixed>|null $init
+	 * @param array<string, mixed>      $scope
+	 */
+	private function note_state_copies( array $target, ?array $init, array &$scope ): void {
+		if ( $init === null ) {
+			return;
+		}
+		if ( $target['k'] === 'id' && $init['k'] === 'mem' && $this->reads_state( $init, $scope ) ) {
+			$scope[ self::STATE_OF . (string) $target['n'] ] = (string) $init['p'];
+			return;
+		}
+		// A copy of a copy.
+		if ( $target['k'] === 'id' && $init['k'] === 'id' && $this->reads_state( $init, $scope ) ) {
+			$scope[ self::STATE_OF . (string) $target['n'] ] = $scope[ self::STATE_OF . (string) $init['n'] ];
+			return;
+		}
+		if ( $target['k'] === 'objpat' && $this->is_state_object( $init, $scope ) ) {
+			foreach ( $target['props'] as $prop ) {
+				if ( ! isset( $prop['rest'] ) ) {
+					$scope[ self::STATE_OF . (string) $prop['alias'] ] = (string) $prop['key'];
+				}
+			}
+		}
+	}
+
+	/**
 	 * Run statements; returns [returned?, value].
 	 *
 	 * @param array<int, array<string, mixed>> $body
@@ -2409,6 +2505,7 @@ final class Dc_Js {
 					foreach ( $stmt['decl'] as $decl ) {
 						$value = $decl['init'] === null ? null : $this->ev( $decl['init'], $scope, $this_ref );
 						$this->bind( $decl['target'], $value, $scope, $this_ref );
+						$this->note_state_copies( $decl['target'], $decl['init'], $scope );
 					}
 					break;
 				case 'return':
@@ -2451,6 +2548,8 @@ final class Dc_Js {
 		}
 		if ( $target['k'] === 'id' ) {
 			$scope[ (string) $target['n'] ] = $value;
+			// Given another value, it is no copy of the state any more (note_state_copies()).
+			unset( $scope[ self::STATE_OF . (string) $target['n'] ] );
 			return $value;
 		}
 		if ( $target['k'] === 'mem' || $target['k'] === 'idx' ) {
@@ -2574,6 +2673,10 @@ final class Dc_Js {
 			case 'log':
 				return array_merge( $this->enumerate( $node['l'], $env, $this_ref ), $this->enumerate( $node['r'], $env, $this_ref ) );
 			case 'id':
+				// A copy of the state reads it as `s.x` does.
+				if ( $this->reads_state( $node, $env ) ) {
+					return array( array( 'keep' => true ) );
+				}
 				if ( array_key_exists( (string) $node['n'], $env ) ) {
 					$v = $env[ (string) $node['n'] ];
 					if ( is_scalar( $v ) || $v === null ) {
@@ -2624,10 +2727,19 @@ final class Dc_Js {
 
 	/** Whether an expression reads component state (`s.x`, `this.state.x`, `p.x`, `prev.x`). */
 	private function reads_state( array $node, array $env ): bool {
+		// A local copy of a state key (`const step = s.step`, note_state_copies()).
+		if ( $node['k'] === 'id' ) {
+			return isset( $env[ self::STATE_OF . (string) $node['n'] ] );
+		}
 		if ( $node['k'] !== 'mem' && $node['k'] !== 'idx' ) {
 			return false;
 		}
-		$o = $node['o'];
+
+		return $this->is_state_object( $node['o'], $env );
+	}
+
+	/** Whether an expression is the state object itself (`this.state`, `s`, `prev`, a local alias of it). */
+	private function is_state_object( array $o, array $env ): bool {
 		if ( $o['k'] === 'mem' && $o['p'] === 'state' && $o['o']['k'] === 'this' ) {
 			return true;
 		}

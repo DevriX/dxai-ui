@@ -667,7 +667,10 @@ final class Motion_Runtime {
 	 *   trigger  class dxui-toggle-<state>[--<value>], plus data-dxui-step for
 	 *            a relative move, data-dxui-set for a literal assignment
 	 *            (`setOpen(null)`), data-dxui-mode="toggle" to collapse when
-	 *            already on, data-dxui-init for the authored starting value
+	 *            already on, data-dxui-init for the authored starting value;
+	 *            on a form, data-dxui-submit (the trigger's classes) and
+	 *            data-dxui-submit-step / -clamp / -set / -mode: moved when it
+	 *            is submitted
 	 *   target   class dxui-cls-<state>[--<value>], with data-dxui-on and
 	 *            data-dxui-off naming the classes the DESIGN's own stylesheet
 	 *            selects on — read out of its conditional class expressions,
@@ -687,10 +690,11 @@ final class Motion_Runtime {
 	}
 	// State names are JavaScript identifiers and so never contain "-"; a value
 	// can (`open--how-we-help`), so the split is at the FIRST "--".
-	function marks(el, kind) {
+	// The marks of one kind in an element's classes, or in the class list given (a form's data-dxui-submit).
+	function marks(el, kind, list) {
 		var prefix = "dxui-" + kind + "-";
 		var out = [];
-		tokens(classText(el)).forEach(function (c) {
+		tokens(list === undefined ? classText(el) : list).forEach(function (c) {
 			if (c.indexOf(prefix) !== 0) { return; }
 			var flag = c.slice(prefix.length);
 			var cut = flag.indexOf("--");
@@ -784,8 +788,9 @@ final class Motion_Runtime {
 				machine[mark.state] = mark.value === null ? true : mark.value;
 			});
 			marks(el, "off").forEach(function (mark) {
-				if (mark.state in machine || !shown) { return; }
-				machine[mark.state] = mark.value === null ? false : null;
+				// Shown though off for a value (dxui-off-step--4) says only that the state is not that value.
+				if (mark.state in machine || !shown || mark.value !== null) { return; }
+				machine[mark.state] = false;
 			});
 		});
 		projections.forEach(function (p) {
@@ -919,13 +924,16 @@ final class Motion_Runtime {
 			});
 		};
 
-		var fire = function (el) {
+		// A click's trigger reads its marks from its classes and its data-dxui-*; a form's submit (`<form onSubmit>`) from its
+		// data-dxui-submit and data-dxui-submit-*.
+		var fire = function (el, submit) {
+			var attr = submit ? "data-dxui-submit-" : "data-dxui-";
 			var acted = false;
-			marks(el, "toggle").forEach(function (mark) {
+			marks(el, "toggle", submit ? el.getAttribute("data-dxui-submit") || "" : undefined).forEach(function (mark) {
 				if (!(mark.state in machine)) { return; }
-				var step = parseInt(el.getAttribute("data-dxui-step") || "0", 10);
-				var set = el.getAttribute("data-dxui-set");
-				var mode = el.getAttribute("data-dxui-mode");
+				var step = parseInt(el.getAttribute(attr + "step") || "0", 10);
+				var set = el.getAttribute(attr + "set");
+				var mode = el.getAttribute(attr + "mode");
 				var current = machine[mark.state];
 				if (step) {
 					// `go(i - 1)` on a carousel rail: the value is only right
@@ -937,7 +945,7 @@ final class Motion_Runtime {
 					if (at < 0) { at = 0; }
 					var next = at + step;
 					// `Math.min(3, step + 1)` stops at the end; a carousel wraps.
-					if (el.hasAttribute("data-dxui-clamp")) {
+					if (el.hasAttribute(attr + "clamp")) {
 						next = Math.max(0, Math.min(values.length - 1, next));
 					} else {
 						next = ((next % values.length) + values.length) % values.length;
@@ -981,6 +989,16 @@ final class Motion_Runtime {
 			var href = el.tagName === "A" ? el.getAttribute("href") : "";
 			var navigates = !!href && href !== "#";
 			if (fire(el) && !navigates) { event.preventDefault(); }
+		});
+		/*
+		 * A form whose onSubmit moves the state and stops the browser's submit — a form in steps, its Continue a submit button
+		 * (Enter in a field submits it too). Without this the form was sent and the page reloaded on the first step.
+		 */
+		root.addEventListener("submit", function (event) {
+			var form = event.target;
+			if (!form || !form.hasAttribute || !form.hasAttribute("data-dxui-submit") || !root.contains(form)) { return; }
+			event.preventDefault();
+			fire(form, true);
 		});
 		/*
 		 * Hover is a direction, not a toggle.

@@ -547,18 +547,6 @@ parameters:
 			path: src/Compiler/Dc_Js.php
 
 		-
-			message: '#^Offset ''target'' does not exist on array\{name\: string, default\: mixed, rest\: false, pattern\: mixed\}\.$#'
-			identifier: offsetAccess.notFound
-			count: 1
-			path: src/Compiler/Dc_Js.php
-
-		-
-			message: '#^Offset ''target'' does not exist on array\{name\: string, default\: mixed, rest\: true, pattern\: mixed\}\.$#'
-			identifier: offsetAccess.notFound
-			count: 1
-			path: src/Compiler/Dc_Js.php
-
-		-
 			message: '#^Parameter &\$out by\-ref type of method DX_UI\\Compiler\\Dc_Js\:\:collect_setstate\(\) expects array\<int, array\<mixed\>\>, array\<int, mixed\> given\.$#'
 			identifier: parameterByRef.type
 			count: 1

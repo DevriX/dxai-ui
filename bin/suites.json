@@ -26,6 +26,7 @@
 		{ "file": "verify-composer-roles.php", "group": "ci" },
 		{ "file": "verify-converter.php", "group": "ci" },
 		{ "file": "verify-copy.php", "group": "ci" },
+		{ "file": "verify-dc-form-steps.php", "group": "ci" },
 		{ "file": "verify-dc-media.php", "group": "ci" },
 		{ "file": "verify-dc-site.php", "group": "ci" },
 		{ "file": "verify-html-chrome.php", "group": "ci" },
@@ -104,6 +105,7 @@
 		{ "file": "verify-import.cjs", "group": "browser", "needs": "a browser, design archives and the React oracle (see full-verification notes)" },
 		{ "file": "verify-picked-item.cjs", "group": "browser", "needs": "a browser and PHP (no site)" },
 		{ "file": "verify-rail.cjs", "group": "browser", "needs": "a browser and a test site" },
+		{ "file": "verify-dc-form-steps.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-reveal.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-video-facade-view.cjs", "group": "browser", "needs": "a browser and a test site" },
 		{ "file": "verify-windowed-list.cjs", "group": "browser", "needs": "a browser and a test site" }

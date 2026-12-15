@@ -176,6 +176,10 @@ final class Interactivity {
 		if ( $has( 'data-dxui-disabled' ) ) {
 			$out[] = 'data-wp-bind--disabled="state.off"';
 		}
+		// A form whose submit moves a state (Dc_Renderer::wire_submit()).
+		if ( $has( 'data-dxui-submit' ) ) {
+			$out[] = 'data-wp-on--submit="actions.submit"';
+		}
 
 		return $out;
 	}
