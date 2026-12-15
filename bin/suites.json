@@ -33,6 +33,7 @@
 		{ "file": "verify-site-links.php", "group": "ci" },
 		{ "file": "verify-site-chrome.php", "group": "ci" },
 		{ "file": "verify-footer-hand-back.php", "group": "ci" },
+		{ "file": "verify-part-theme-binding.php", "group": "ci" },
 		{ "file": "verify-site-address.php", "group": "ci" },
 		{ "file": "verify-wrap-fold.php", "group": "ci" },
 		{ "file": "verify-theme-drawn.php", "group": "ci" },
