@@ -30,7 +30,7 @@ then keeps its own literal colours from its stylesheet, and the
 site's global styles are left as they are. `dx_ui_adopt_brand`
 overrides this.
 
-- `src/Theme/Design_Theme_Json.php:169` — value and arguments: `\DX_UI\Theme\Theme_Compat::may_install_chrome()`, `$page_id`
+- `src/Theme/Design_Theme_Json.php:247` — value and arguments: `\DX_UI\Theme\Theme_Compat::may_install_chrome()`, `$page_id`
 
 ### dx_ui_arrange_sections
 
@@ -178,7 +178,7 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1521` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1525` — value and arguments: `$holders`, `$record`, `$page_id`
 
 ### dx_ui_form_limits
 
@@ -424,7 +424,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2966` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2970` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 
@@ -536,7 +536,7 @@ A value of Theme Global Settings, from somewhere else (a site that keeps them an
 Hosts a packaged page may load font stylesheets from.
 @param array<int, string> $hosts
 
-- `src/Transfer/Page_Import.php:1493` — value and arguments: `self::FONT_HOSTS`
+- `src/Transfer/Page_Import.php:1494` — value and arguments: `self::FONT_HOSTS`
 
 ### dx_ui_transfer_step_seconds
 
@@ -545,7 +545,7 @@ How long one step of an import from the admin screen may add media:
 PHP's own limit is lower and cannot be raised. Filterable
 (`dx_ui_transfer_step_seconds`); 0 imports in one request.
 
-- `src/Transfer/Page_Import.php:200` — value and arguments: `$budget`
+- `src/Transfer/Page_Import.php:201` — value and arguments: `$budget`
 
 ### dx_ui_trim_min_bytes
 

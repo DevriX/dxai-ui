@@ -1,5 +1,5 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { CHROME_INSTALL, CHROME_KEEP, auditFindings, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
+import { CHROME_INSTALL, CHROME_KEEP, auditFindings, brandApplyUrl, brandLine, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
 import './import.css';
 
 /**
@@ -196,6 +196,19 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 					</>
 				) }
 			</p>
+			{ /* Which design is the site's brand now (Design_Theme_Json::claim()): this one, or the one that kept it, named, with the way to
+			make this one the site's look after all. */ }
+			{ brandLine( saved?.brand ) && (
+				<p className="dxui-muted">
+					{ brandLine( saved.brand ) }
+					{ brandApplyUrl( saved.brand, saved.page?.id, links?.designs ) && (
+						<>
+							{ ' ' }
+							<a href={ brandApplyUrl( saved.brand, saved.page?.id, links?.designs ) }>{ __( 'Open the design to apply it as the site’s style', 'dx-ui' ) }</a>
+						</>
+					) }
+				</p>
+			) }
 
 			<ul className="dxui-done__counts">
 				<li>

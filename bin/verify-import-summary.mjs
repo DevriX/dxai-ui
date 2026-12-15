@@ -1,15 +1,17 @@
-// What the end of an import says about the page it saved (importFlow.js: auditFindings(), summaryProblems(); ImportSummary.js).
+// What the end of an import says about the page it saved (importFlow.js: auditFindings(), summaryProblems(), brandLine();
+// ImportSummary.js, TransferResult.js).
 //
 //   node bin/verify-import-summary.mjs
 //
 // The import checks (Import_Audit::page()) read the saved page: an image with no source, a template part that is missing,
 // source code as copy. The screen said "It is in WordPress" in green when they found something, with the findings in a closed
-// Details. A finding is a problem of the import now, and the screen lists it open above its buttons.
+// Details. A finding is a problem of the import now, and the screen lists it open above its buttons. And which design is the
+// site's brand after the import (Design_Theme_Json::claim()): the wizard's screen did not say, and Transfer's did not name it.
 // Plain data in, plain data out: no browser, no WordPress. Exit code 1 when a check fails.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditFindings, summaryProblems } from '../assets/src/admin/importFlow.js';
+import { auditFindings, brandApplyUrl, brandLine, summaryProblems } from '../assets/src/admin/importFlow.js';
 
 let fail = 0;
 let pass = 0;
@@ -59,6 +61,23 @@ const open = ( before.match( /<details\b/g ) || [] ).length - ( before.match( /<
 ok( 'the findings are listed in the summary, before its buttons and in no Details', checks > 0 && checks < actions && actions < details && open === 0, JSON.stringify( [ checks, actions, details, open ] ) );
 const audit = wizard.slice( wizard.indexOf( 'function ImportAudit(' ), wizard.indexOf( 'function HarvestGallery(' ) );
 ok( 'Details does not list the findings a second time', audit.length > 0 && ! /findings\.map\(/.test( audit ), audit.slice( 0, 120 ) );
+
+// Which design is the brand: this one, or the one that kept it, by name. The save's `brand` (Design_Theme_Json::claim()).
+console.log( '\nThe site\'s brand' );
+ok( 'a design that takes a site with no brand says so', /no brand/.test( brandLine( { action: 'adopted', page_id: 4, title: 'Home' } ) ) );
+ok( 'the brand imported again says its presets were updated', /updated/.test( brandLine( { action: 'updated', page_id: 4, title: 'Home' } ) ) );
+ok( 'a design that takes the brand from another names the one before', /in place of “Old Home”/.test( brandLine( { action: 'replaced', page_id: 4, title: 'Home', previous: { page_id: 2, title: 'Old Home' } } ) ) );
+ok( '…and says it without a name when there is none', /in place of the one before/.test( brandLine( { action: 'replaced', page_id: 4, previous: { page_id: 2, title: '' } } ) ) );
+ok( 'a page that leaves the brand names the design that keeps it, and why', /still “Old Home”, because the site’s header and footer were kept/.test( brandLine( { action: 'unchanged', page_id: 2, title: 'Old Home' } ) ) );
+ok( '…and says it without a name when there is none', /left as it was/.test( brandLine( { action: 'unchanged', page_id: 2, title: '' } ) ) );
+ok( 'a theme that keeps its palette says so', /theme keeps its own colour palette/.test( brandLine( { action: 'theme', page_id: 0, title: '' } ) ) );
+ok( 'a save that did not say (an older server) gets no line', brandLine( undefined ) === '' && brandLine( null ) === '' && brandLine( {} ) === '' && brandLine( { action: 'later' } ) === '' );
+ok( 'a design that left the brand to another links to its page, where it is applied as the site’s style', brandApplyUrl( { action: 'unchanged', page_id: 2 }, 4, 'admin.php?page=dx-ui' ) === 'admin.php?page=dx-ui#/design/4' );
+ok( '…and only then: not when it took the brand, nor with no page or no link to Designs', [ 'adopted', 'updated', 'replaced', 'theme' ].every( ( action ) => brandApplyUrl( { action }, 4, 'x' ) === '' ) && brandApplyUrl( { action: 'unchanged' }, 0, 'x' ) === '' && brandApplyUrl( { action: 'unchanged' }, 4, '' ) === '' && brandApplyUrl( undefined, 4, 'x' ) === '' );
+ok( 'the import screen shows the line, from the save', /brandLine\( saved\?\.brand \)/.test( summary ) );
+ok( '…with the link to the design\'s page', /brandApplyUrl\( saved\.brand, saved\.page\?\.id, links\?\.designs \)/.test( summary ) );
+const transfer = fs.readFileSync( path.join( here, '../assets/src/admin/components/TransferResult.js' ), 'utf8' );
+ok( 'Transfer\'s screen shows the same line', /import \{[^}]*\bbrandLine\b[^}]*\} from '\.\.\/importFlow'/.test( transfer ) && /brandLine\( result\.brand \)/.test( transfer ) && /brandApplyUrl\( result\.brand, page\.id, link\( 'designs' \) \)/.test( transfer ) && ! /function brandLine/.test( transfer ) );
 
 console.log( `\n${ pass } passed, ${ fail } failed` );
 process.exit( fail > 0 ? 1 : 0 );

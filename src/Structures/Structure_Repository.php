@@ -513,12 +513,16 @@ final class Structure_Repository {
 		}
 		$created['page_id']        = $page_id;
 		/*
-		 * This design becomes the site's brand: its tokens go into the theme
-		 * layer of theme.json, where they are presets every core block can use
-		 * and a person can change once in Site Editor > Styles. save_page() has
-		 * just resolved and stored them for this page. See Design_Theme_Json.
+		 * The site's brand: this design's tokens go into the theme layer of
+		 * theme.json, where they are presets every core block can use and a
+		 * person can change once in Site Editor > Styles — when the site has
+		 * no brand, when this design is it already, or when this import
+		 * installs the site's header and footer from it. A page added with the
+		 * site's header kept leaves another design's brand as it is
+		 * (Design_Theme_Json::claim()). save_page() has just resolved and
+		 * stored the tokens for this page.
 		 */
-		\DX_UI\Theme\Design_Theme_Json::adopt( (int) $page_id, $this->source_archive );
+		$created['brand'] = \DX_UI\Theme\Design_Theme_Json::claim( (int) $page_id, $this->source_archive, $install_chrome );
 		update_post_meta( (int) $page_id, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $part_key );
 		update_post_meta(
 			(int) $page_id,

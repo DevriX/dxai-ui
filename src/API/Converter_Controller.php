@@ -1795,6 +1795,10 @@ final class Converter_Controller extends \WP_REST_Controller {
 			if ( is_array( $created['chrome'] ?? null ) ) {
 				$payload['chrome'] = self::chrome_report( $created['chrome'], $chrome_mode );
 			}
+			// Which design is the site's brand after this import, and whether this one took it (Design_Theme_Json::claim()).
+			if ( is_array( $created['brand'] ?? null ) ) {
+				$payload['brand'] = $created['brand'];
+			}
 			if ( ! empty( $created['page_id'] ) ) {
 				$page_id         = (int) $created['page_id'];
 				$payload['page'] = array(

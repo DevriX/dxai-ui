@@ -1315,3 +1315,47 @@ export function summaryProblems( saved, { crawlStopped, report, outcome } = {} )
 	return summaryCounts( saved ).errors > 0 || auditFindings( saved ).length > 0 || Boolean( crawlStopped ) ||
 		Boolean( r.menusError ) || Boolean( r.widgetsError ) || part( 'header' ) || part( 'footer' );
 }
+
+/**
+ * Which design is the site's brand after an import, in one sentence
+ * (Design_Theme_Json::claim(): the save's `brand`). A design takes the brand
+ * when the site has none, when it is the brand already, or when the import
+ * installs the site's header and footer from it; otherwise the brand stays
+ * where it was and is named. Empty when the save did not say (an older
+ * server).
+ */
+export function brandLine( brand ) {
+	const action = brand && brand.action;
+	const title = brand && typeof brand.title === 'string' ? brand.title.trim() : '';
+	const previous = brand && brand.previous && typeof brand.previous.title === 'string' ? brand.previous.title.trim() : '';
+	switch ( action ) {
+		case 'adopted':
+			return __( 'This site had no brand, so the design’s colours are now its presets in Styles.', 'dx-ui' );
+		case 'updated':
+			return __( 'The design is the site’s brand; its presets in Styles were updated.', 'dx-ui' );
+		case 'replaced':
+			return previous
+				? sprintf( /* translators: %s: the title of the page whose design was the brand before */ __( 'The design is now the site’s brand, in place of “%s”: its colours are the presets in Styles.', 'dx-ui' ), previous )
+				: __( 'The design is now the site’s brand, in place of the one before: its colours are the presets in Styles.', 'dx-ui' );
+		case 'unchanged':
+			return title
+				? sprintf( /* translators: %s: the title of the page whose design is the site's brand */ __( 'The site’s brand is still “%s”, because the site’s header and footer were kept; the page uses the design’s colours from its own stylesheet.', 'dx-ui' ), title )
+				: __( 'The site’s brand was left as it was; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
+		case 'theme':
+			return __( 'The theme keeps its own colour palette; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
+		default:
+			return '';
+	}
+}
+
+/**
+ * Where a design that left the brand to another is made the site's look
+ * after all: its own page in DX › Designs, whose Overview has "Apply as the
+ * site's style" (Style_Variation::apply(), which makes it the brand as well).
+ * Only when the brand stayed with another design; '' otherwise, or when the
+ * screen has no link to Designs.
+ */
+export function brandApplyUrl( brand, pageId, designs ) {
+	const id = Number( pageId );
+	return brand && brand.action === 'unchanged' && id > 0 && typeof designs === 'string' && designs !== '' ? designs + '#/design/' + id : '';
+}

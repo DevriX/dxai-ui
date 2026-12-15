@@ -144,12 +144,90 @@ final class Design_Theme_Json {
 	}
 
 	/**
-	 * Make the design whose primary page this is the site's brand.
+	 * An import asks for the site's brand for the design whose primary page
+	 * this is, and is told which design is the brand afterwards.
 	 *
-	 * The most recent import wins. On a production site there is one design and
-	 * this is simply it; on a site holding several, the one imported last is
-	 * the one a person is working on. Recorded with its archive name and page,
-	 * so which design owns the palette is never a guess.
+	 * The design takes it when the site has no brand (none recorded, or its
+	 * page is gone or in the trash), when it is the brand already (a re-import
+	 * updates its presets), or when the import installs the site's header and
+	 * footer from it ($takes_site): that is the import that makes it the
+	 * site's design. An import that keeps the site's header and footer, a
+	 * single page added to a site that has its own design, leaves the brand
+	 * as it is — its page draws with the design's colours from its own
+	 * stylesheet either way.
+	 *
+	 * @return array{action:string, page_id:int, title:string, source:string, previous?:array{page_id:int, title:string}}
+	 *         action: adopted (the site had no brand), updated (it was this
+	 *         design already), replaced (it was another design's, named in
+	 *         previous), unchanged (another design keeps it, named in page_id
+	 *         and title) or theme (the theme keeps its own palette, see
+	 *         adopt()).
+	 */
+	public static function claim( int $page_id, string $source, bool $takes_site ): array {
+		$design = get_option( self::OPTION );
+		$holder = is_array( $design ) ? (int) ( $design['page_id'] ?? 0 ) : 0;
+		$held   = $holder > 0 && $holder !== $page_id && self::holds( $holder );
+		if ( $held && ! $takes_site ) {
+			// $held: the option is a brand's record ($holder came from it).
+			return self::brand_row( 'unchanged', $holder, (string) ( $design['source'] ?? '' ) );
+		}
+
+		self::adopt( $page_id, $source );
+		self::flush();
+		$now   = get_option( self::OPTION );
+		$owner = is_array( $now ) ? (int) ( $now['page_id'] ?? 0 ) : 0;
+		if ( $owner !== $page_id ) {
+			// Not adopted: on a theme that renders the site itself the palette
+			// is the theme's (adopt()); the brand recorded, if any, is as it was.
+			return self::brand_row( 'theme', $owner, is_array( $now ) ? (string) ( $now['source'] ?? '' ) : '' );
+		}
+		if ( $holder === $page_id ) {
+			return self::brand_row( 'updated', $page_id, $source );
+		}
+		if ( ! $held ) {
+			return self::brand_row( 'adopted', $page_id, $source );
+		}
+		$row             = self::brand_row( 'replaced', $page_id, $source );
+		$row['previous'] = array(
+			'page_id' => $holder,
+			'title'   => self::page_title( $holder ),
+		);
+
+		return $row;
+	}
+
+	/**
+	 * Whether a page recorded as the brand still holds it: it exists and is
+	 * not in the trash (released() hands the brand on when it goes there).
+	 * A draft or private page is still the design whose presets are in use.
+	 */
+	private static function holds( int $page_id ): bool {
+		$status = get_post_status( $page_id );
+
+		return is_string( $status ) && ! in_array( $status, array( 'trash', 'auto-draft' ), true );
+	}
+
+	/**
+	 * @return array{action:string, page_id:int, title:string, source:string}
+	 */
+	private static function brand_row( string $action, int $page_id, string $source ): array {
+		return array(
+			'action'  => $action,
+			'page_id' => $page_id,
+			'title'   => $page_id > 0 ? self::page_title( $page_id ) : '',
+			'source'  => $source,
+		);
+	}
+
+	private static function page_title( int $page_id ): string {
+		return wp_strip_all_tags( html_entity_decode( get_the_title( $page_id ), ENT_QUOTES, 'UTF-8' ) );
+	}
+
+	/**
+	 * Make the design whose primary page this is the site's brand. Whether an
+	 * import should is claim()'s rule; this only records it. Recorded with
+	 * its archive name and page, so which design owns the palette is never a
+	 * guess.
 	 */
 	public static function adopt( int $page_id, string $source = '' ): void {
 		if ( $page_id <= 0 ) {

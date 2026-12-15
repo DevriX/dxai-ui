@@ -1,5 +1,6 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { chromeReport } from '../importFlow';
+import { brandApplyUrl, brandLine, chromeReport } from '../importFlow';
+import { link } from '../router';
 import './import.css';
 
 /*
@@ -39,20 +40,6 @@ function chromeLine( area, row, report ) {
 	return area === 'header'
 		? __( 'Kept as the page’s own template part; this site’s menus were not changed.', 'dx-ui' )
 		: __( 'Kept as the page’s own template part; this site’s widgets were not changed.', 'dx-ui' );
-}
-
-function brandLine( brand ) {
-	const action = brand && brand.action;
-	if ( action === 'adopted' ) {
-		return __( 'This site had no brand, so the design’s colours are now its presets in Styles.', 'dx-ui' );
-	}
-	if ( action === 'updated' ) {
-		return __( 'The page is the site’s brand; its presets were updated.', 'dx-ui' );
-	}
-	if ( action === 'theme' ) {
-		return __( 'The theme keeps its own colour palette; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
-	}
-	return __( 'The site’s brand was left as it was; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
 }
 
 function statusLine( page ) {
@@ -184,7 +171,17 @@ export default function TransferResult( { result, onReset } ) {
 				</ul>
 			) }
 
-			<p className="dxui-muted">{ brandLine( result.brand ) }</p>
+			{ brandLine( result.brand ) && (
+				<p className="dxui-muted">
+					{ brandLine( result.brand ) }
+					{ brandApplyUrl( result.brand, page.id, link( 'designs' ) ) && (
+						<>
+							{ ' ' }
+							<a href={ brandApplyUrl( result.brand, page.id, link( 'designs' ) ) }>{ __( 'Open the design to apply it as the site’s style', 'dx-ui' ) }</a>
+						</>
+					) }
+				</p>
+			) }
 
 			{ warnings.length > 0 && (
 				<details className="dxui-done__list is-bad" open>
