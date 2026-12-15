@@ -1603,11 +1603,14 @@ final class Structure_Repository {
 	 * replaced is brought back from the trash and updated in place when it
 	 * is there). In each page only the footer block is replaced by the part
 	 * reference; a crawled page that was the importer's as it stood stays so
-	 * (re-stamped), one a person edited stays theirs.
+	 * (re-stamped), one a person edited stays theirs. A page that keeps its
+	 * body only holds nothing to replace: it is drawn with its design's part
+	 * by the part's key (Page_Chrome::footer_markup()), so the part is all it
+	 * needs, and its content is not touched.
 	 *
 	 * @param array<string, mixed> $record  The stored footer (Footer_Template::get()).
 	 * @param array<int, int>      $holders Its pages (Footer_Widgets::holders()).
-	 * @return array<string, mixed>|\WP_Error title, page_id, source, part_id, pages (the ids written).
+	 * @return array<string, mixed>|\WP_Error title, page_id, source, part_id, pages (the ids that show the part now).
 	 */
 	private static function hand_back_footer( array $record, array $holders ): array|\WP_Error {
 		$markup = \DX_UI\Chrome\Footer_Template::assemble();
@@ -1620,7 +1623,10 @@ final class Structure_Repository {
 		$key    = (string) ( $record['part_key'] ?? '' );
 		if ( $key === '' ) {
 			// A footer installed before the record kept its part's key: the
-			// key its design's import computes (save()).
+			// key its page keeps, or the one its design's import computes (save()).
+			$key = \DX_UI\Chrome\Page_Chrome::part_key_for( $page );
+		}
+		if ( $key === '' ) {
 			$key = self::part_key( $source, (string) get_post_field( 'post_name', $page ), $title );
 		}
 		$meta  = $source === '' ? array() : array(
@@ -1643,6 +1649,14 @@ final class Structure_Repository {
 			}
 			$swapped = (string) preg_replace( '/<!--\s*wp:' . preg_quote( \DX_UI\Chrome\Site_Footer_Block::NAME, '/' ) . '(?:\s+\{.*?\})?\s*\/-->/', $reference, (string) $post->post_content );
 			if ( $swapped === (string) $post->post_content ) {
+				// A page that keeps its body only: drawn with the part from now on, found by the key it reads (its own, or its Home's).
+				if ( ! \DX_UI\Chrome\Page_Chrome::draws_site_footer( (int) $post->ID ) ) {
+					continue;
+				}
+				if ( \DX_UI\Chrome\Page_Chrome::part_key_for( (int) $post->ID ) !== sanitize_title( $key ) ) {
+					update_post_meta( (int) $post->ID, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $key );
+				}
+				$written[] = (int) $post->ID;
 				continue;
 			}
 			$stamped = '' !== (string) get_post_meta( $post->ID, Site_From_Menu::IMPORTED_AT, true ) && ! Site_From_Menu::edited_since_import( $post );

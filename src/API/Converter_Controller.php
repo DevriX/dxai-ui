@@ -748,7 +748,7 @@ final class Converter_Controller extends \WP_REST_Controller {
 			'footer' => (array) ( $owners['footer'] ?? array() ),
 		);
 		if ( $out['footer'] !== array() ) {
-			$out['footer']['held'] = \DX_UI\Chrome\Footer_Widgets::holders() !== array();
+			$out['footer']['held'] = \DX_UI\Chrome\Footer_Widgets::holders( null, 1 ) !== array();
 		}
 
 		return $out;

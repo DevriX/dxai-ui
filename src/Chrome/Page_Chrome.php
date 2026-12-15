@@ -378,6 +378,20 @@ final class Page_Chrome {
 	}
 
 	/**
+	 * Whether the page is drawn with the site footer (the one around Appearance > Widgets) that its content does not hold: a design's
+	 * page, which keeps its body only, whose design's footer is the one in the widget areas (footer_markup()). Footer_Widgets::holders()
+	 * asks before another design takes the areas, so the answer is worked out now, not read from what missing() kept for the request:
+	 * once the other design has installed its footer, the same page is drawn with its own again.
+	 */
+	public static function draws_site_footer( int $post_id ): bool {
+		if ( ! self::composes( $post_id ) || self::footer_markup( $post_id ) !== Site_Footer_Block::MARKUP ) {
+			return false;
+		}
+
+		return Section_Library::chrome_blocks( Section_Library::flatten( parse_blocks( (string) get_post_field( 'post_content', $post_id ) ) ) )['footer'] === array();
+	}
+
+	/**
 	 * The Home whose header or footer a page of its design's site is drawn with (SITE_CHROME_META), 0 when the page keeps its own.
 	 */
 	public static function adopted( int $post_id, string $area = '' ): int {

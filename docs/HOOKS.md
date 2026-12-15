@@ -416,7 +416,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2952` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2966` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 

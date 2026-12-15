@@ -36,6 +36,10 @@ $kept_options = array();
 foreach ( array( 'dx_ui_site_footer', 'sidebars_widgets', 'widget_block', 'dx_ui_site_header', DX_UI\Theme\Design_Theme_Json::OPTION ) as $option ) {
 	$kept_options[ $option ] = get_option( $option, null );
 }
+// No design's footer in the widget areas to begin with: the first import installs its own, and the site's (some design imported here)
+// would be handed back to that design's pages as a template part (Structure_Repository::hand_back_footer()), a part and pages of the
+// site's that this must not write. The record comes back at the end, with the rest.
+delete_option( 'dx_ui_site_footer' );
 $scoped = array();
 $dir    = trailingslashit( get_temp_dir() ) . 'dx-ui-verify-reimport-' . wp_generate_password( 8, false, false );
 wp_mkdir_p( $dir );
