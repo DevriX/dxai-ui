@@ -1432,6 +1432,25 @@ final class Dc_Renderer {
 		$text = $node->nodeValue ?? '';
 		$parent = $node->parentNode instanceof \DOMElement ? strtolower( $node->parentNode->tagName ) : '';
 		$plain  = in_array( $parent, self::TEXT_ONLY, true );
+		/*
+		 * A <style> or <script> is read by the browser as written, entities
+		 * and all: escaped, `.a > .b` became `.a &gt; .b`, which matches
+		 * nothing, and a JSON-LD script stopped being JSON. Its text and the
+		 * values put in it are written as they are (Jsx_Compiler::raw_text()).
+		 */
+		if ( $parent === 'style' || $parent === 'script' ) {
+			$raw = preg_replace_callback(
+				'/\{\{([\s\S]+?)\}\}/',
+				function ( array $m ) use ( $loop, $primary ): string {
+					$v = $this->evaluate_all( $m[1], $loop )[ $primary ];
+
+					return $v === null || is_bool( $v ) || $v instanceof Dc_Js_Element || is_array( $v ) ? '' : Dc_Js::to_string( $v );
+				},
+				$text
+			);
+
+			return Jsx_Compiler::raw_text( (string) $raw );
+		}
 		if ( ! str_contains( $text, '{{' ) ) {
 			// The runtime drops whitespace-only text that has no space character.
 			if ( trim( $text ) === '' && ! str_contains( $text, ' ' ) ) {

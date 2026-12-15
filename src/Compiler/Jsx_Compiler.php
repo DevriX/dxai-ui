@@ -306,6 +306,14 @@ final class Jsx_Compiler {
 	private bool $in_style_expr = false;
 
 	/**
+	 * Inside a <style> or <script>: text and values are written as they are,
+	 * not HTML-escaped (raw_text()), since a browser reads those elements'
+	 * text without decoding it. `.hero > .title` came out as `.hero &gt;
+	 * .title`, a selector that matches nothing.
+	 */
+	private bool $raw_text = false;
+
+	/**
 	 * The design's own stylesheet, for deciding whether a projected class is
 	 * real.
 	 *
@@ -1177,11 +1185,22 @@ final class Jsx_Compiler {
 			return array();
 		}
 
-		$nodes = $this->section_level( $root );
-
-		$out = array();
-		foreach ( $nodes as $node ) {
-			$markup = (string) $dom->saveHTML( $node );
+		/*
+		 * A <style> written beside the page's bands, not inside one, was
+		 * dropped with the empty boxes (it has no words), and its rules with
+		 * it. It goes into the first band kept, where the converter takes it
+		 * into the design's CSS as it does a band's own <style>.
+		 */
+		$styles = array();
+		$nodes  = array();
+		foreach ( $this->section_level( $root ) as $node ) {
+			if ( strtolower( $node->nodeName ) === 'style' ) {
+				$styles[] = $node;
+			} else {
+				$nodes[] = $node;
+			}
+		}
+		$markup_of = function ( \DOMElement $node ) use ( $dom ): string {
 			/*
 			 * libxml lower-cases every attribute name on the way in, and SVG is
 			 * case-sensitive: `viewBox` came out as `viewbox` and `strokeWidth`
@@ -1190,8 +1209,12 @@ final class Jsx_Compiler {
 			 * one place the round trip happens, so the section markup and
 			 * `source_html` both carry the spelling the design wrote.
 			 */
-			$markup = Svg_Attrs::restore( $markup );
-			$markup = trim( $this->strip_markers( $markup ) );
+			return trim( $this->strip_markers( Svg_Attrs::restore( (string) $dom->saveHTML( $node ) ) ) );
+		};
+
+		$out = array();
+		foreach ( $nodes as $node ) {
+			$markup = $markup_of( $node );
 			if ( $markup === '' ) {
 				continue;
 			}
@@ -1204,10 +1227,18 @@ final class Jsx_Compiler {
 			if ( $textless && ! $visual ) {
 				continue;
 			}
-			$name   = $this->section_name( $node );
-			$out[]  = array(
+			$name = $this->section_name( $node );
+			$type = $this->section_type( $node, $name, $markup );
+			if ( $styles !== array() && ! in_array( strtolower( $node->nodeName ), array( 'img', 'hr', 'br', 'input' ), true ) ) {
+				foreach ( array_reverse( $styles ) as $style ) {
+					$node->insertBefore( $style, $node->firstChild );
+				}
+				$styles = array();
+				$markup = $markup_of( $node );
+			}
+			$out[] = array(
 				'name' => $name,
-				'type' => $this->section_type( $node, $name, $markup ),
+				'type' => $type,
 				'html' => $markup,
 			);
 		}
@@ -1248,7 +1279,9 @@ final class Jsx_Compiler {
 			$flow = array();
 			$out  = array();
 			foreach ( $nodes as $node ) {
-				if ( $this->is_out_of_flow( $node ) ) {
+				// A page's <style> is no band and no box: it neither stops the
+				// descent nor becomes a section (see split_rendered()).
+				if ( $this->is_out_of_flow( $node ) || strtolower( $node->nodeName ) === 'style' ) {
 					$out[] = $node;
 					continue;
 				}
@@ -5217,9 +5250,31 @@ final class Jsx_Compiler {
 			$pushed = true;
 		}
 
+		$raw      = in_array( $name, array( 'style', 'script' ), true );
 		$children = '';
 		if ( ! $self ) {
-			$children = $this->parse_children( $scope, $name );
+			$was            = $this->raw_text;
+			$this->raw_text = $was || $raw;
+			$children       = $this->parse_children( $scope, $name );
+			$this->raw_text = $was;
+		}
+		/*
+		 * React's dangerouslySetInnerHTML on an element is its content, as
+		 * HTML. It was written as an attribute of that name holding the
+		 * content's words, so `<div dangerouslySetInnerHTML={{ __html:
+		 * "<strong>Bold</strong> more" }} />` lost its markup and a <style>
+		 * given its rules this way was empty. A component's prop of the same
+		 * name is the component's to read.
+		 */
+		if ( array_key_exists( 'dangerouslySetInnerHTML', $attrs ) && $name !== '' && ctype_lower( $name[0] ) ) {
+			$inner = $attrs['dangerouslySetInnerHTML'];
+			unset( $attrs['dangerouslySetInnerHTML'] );
+			if ( trim( $children ) === '' && is_array( $inner ) && is_scalar( $inner['__html'] ?? null ) ) {
+				$children = (string) $inner['__html'];
+			}
+		}
+		if ( $raw ) {
+			$children = self::raw_text( $children );
 		}
 
 		if ( $context !== '' ) {
@@ -9968,6 +10023,21 @@ final class Jsx_Compiler {
 	}
 
 	private function esc_text( string $text ): string {
+		if ( $this->raw_text ) {
+			return $text;
+		}
+
 		return htmlspecialchars( $text, ENT_NOQUOTES | ENT_HTML5, 'UTF-8', false );
+	}
+
+	/**
+	 * The text of a <style> or <script> as written, with every `</` before a
+	 * letter written `<\/` so it cannot end the element early: a browser ends
+	 * it at its own end tag, and libxml, which reads the page on its way to
+	 * blocks, at any end tag (`content: "</b>"` lost its `</b>`). In a CSS,
+	 * JSON or script string the two read the same.
+	 */
+	public static function raw_text( string $text ): string {
+		return (string) preg_replace( '#</(?=[a-z])#i', '<\\\\/', $text );
 	}
 }
