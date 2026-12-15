@@ -52,6 +52,7 @@
 		{ "file": "verify-jsx-raw-text.php", "group": "ci" },
 		{ "file": "verify-jsx-attr-names.php", "group": "ci" },
 		{ "file": "verify-menu-button-dropdown.php", "group": "ci" },
+		{ "file": "verify-menu-descriptions.php", "group": "ci" },
 		{ "file": "verify-countup.php", "group": "ci" },
 		{ "file": "verify-css-where.php", "group": "ci" },
 		{ "file": "verify-css-strings.php", "group": "ci" },

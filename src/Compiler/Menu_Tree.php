@@ -12,9 +12,9 @@ namespace DX_UI\Compiler;
 final class Menu_Tree {
 
 	/**
-	 * Flat items for Navigation_Factory / Schema (backward compatible).
+	 * Flat items for Navigation_Factory / Schema (backward compatible), with an item's description when it has one.
 	 *
-	 * @return array<int, array{label:string, url:string}>
+	 * @return array<int, array{label:string, url:string, description?:string}>
 	 */
 	public static function flatten( array $tree ): array {
 		$out = array();
@@ -25,10 +25,15 @@ final class Menu_Tree {
 			$label = sanitize_text_field( (string) ( $item['label'] ?? '' ) );
 			$url   = (string) ( $item['url'] ?? '' );
 			if ( $label !== '' ) {
-				$out[] = array(
+				$row = array(
 					'label' => $label,
 					'url'   => $url !== '' ? $url : '#',
 				);
+				$description = sanitize_text_field( (string) ( $item['description'] ?? '' ) );
+				if ( $description !== '' ) {
+					$row['description'] = $description;
+				}
+				$out[] = $row;
 			}
 			$kids = is_array( $item['children'] ?? null ) ? $item['children'] : array();
 			foreach ( self::flatten( $kids ) as $child ) {
@@ -72,7 +77,7 @@ final class Menu_Tree {
 	 * @param string $area 'footer' for a footer, where a button over a list is
 	 *                     the heading of a column folded on phones, not a
 	 *                     dropdown; anything else for a header or a nav.
-	 * @return array<int, array{label:string, url:string, children:array<int, array{label:string, url:string, children:array}>}>
+	 * @return array<int, array{label:string, url:string, children:array<int, array{label:string, url:string, children:array}>, description?:string}>
 	 */
 	public static function from_html( string $html, string $area = '' ): array {
 		$html = trim( $html );
@@ -398,10 +403,16 @@ final class Menu_Tree {
 	}
 
 	/**
-	 * @return array{label:string, url:string, children:array}|null
+	 * A link as a menu item. A link whose words are a stack of elements — a title and the line that describes it
+	 * (`<a><span>Water Damage</span><span>Leaks, floods</span></a>`) — is two things: the first is the label, the second the
+	 * item's description, as Header_Template reads the same link for the menus it installs (Header_Html::stack()). Its label
+	 * was the two run together ("Water Damage Leaks, floods").
+	 *
+	 * @return array{label:string, url:string, children:array, description?:string}|null
 	 */
 	private static function item_from_anchor( \DOMElement $a ): ?array {
-		$label = self::label_of( $a );
+		$stack = self::title_and_description( $a );
+		$label = null !== $stack ? $stack[0] : self::label_of( $a );
 		if ( $label === '' || mb_strlen( $label ) > 80 ) {
 			return null;
 		}
@@ -410,11 +421,36 @@ final class Menu_Tree {
 			return null;
 		}
 
-		return array(
+		$item = array(
 			'label'    => $label,
 			'url'      => $url !== '' ? $url : '#',
 			'children' => array(),
 		);
+		if ( null !== $stack && $stack[1] !== '' ) {
+			$item['description'] = $stack[1];
+		}
+
+		return $item;
+	}
+
+	/**
+	 * The title and the description of a link whose words are a stack of elements, null for any other link (a label with a
+	 * styled word in it, an icon beside the words: Header_Html::stack()).
+	 *
+	 * @return array{0: string, 1: string}|null
+	 */
+	private static function title_and_description( \DOMElement $a ): ?array {
+		$inner = '';
+		foreach ( $a->childNodes as $child ) {
+			$inner .= (string) $a->ownerDocument->saveHTML( $child );
+		}
+		$stack = \DX_UI\Chrome\Header_Html::stack( $inner );
+		if ( null === $stack ) {
+			return null;
+		}
+		$title = sanitize_text_field( $stack['parts'][0]['text'] );
+
+		return $title === '' ? null : array( $title, sanitize_text_field( $stack['parts'][1]['text'] ) );
 	}
 
 	/** An item's words: the element's text on one line, without a trailing caret glyph. */
