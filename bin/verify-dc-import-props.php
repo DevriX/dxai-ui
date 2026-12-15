@@ -17,7 +17,10 @@
  *   - a prop the import does not give is not there: `data-props`' defaults are the page's, not a part's;
  *   - a `style` object (`style="{{ svgStyle }}"`) is the declarations React writes for it;
  *   - what differs on a phone is drawn twice, one copy on each side of the breakpoint; what changes with another state is
- *     drawn as it first shows, and reported.
+ *     drawn as it first shows, and reported;
+ *   - in a branch a state shows (`<sc-if value="{{ open }}">`), the part is drawn, and the classes that show and hide the
+ *     branch stand on the element it is drawn in: the import was written as a `<dc-import>` element and its part never
+ *     drawn, or, under a nested `<sc-if>` or an `<sc-for>`, drawn and never hidden.
  *
  * Builds its archive in a temporary folder and removes it; writes nothing to the site. Exit code 1 when a check fails.
  *
@@ -90,6 +93,7 @@ $page    = 'class Component extends DCLogic {
     const s = this.state;
     return {
       isMobile: s.mobile,
+      open: s.open,
       items: [ { name: "Alpha", tone: "warm" }, { name: "Beta", tone: "cool" } ],
       sizeLabel: s.mobile ? "Phone" : "Wide",
       openLabel: s.open ? "Open" : "Shut",
@@ -174,6 +178,27 @@ $expect( 'one that changes with another state is drawn as it first shows', $text
 $expect( '…and reported', in_array( '<dc-import name="Badge"> props that change with state are drawn as they first show', $notes, true ), wp_json_encode( $notes ) );
 $out = $render( '<div><dc-import name="Missing"></dc-import><p>x</p></div>' );
 $expect( 'an import of a part the export does not hold is still not drawn, and reported', ! str_contains( $out['html'], 'dc-import' ) && in_array( 'unsupported <dc-import>', $notes, true ), wp_json_encode( $notes ) );
+
+echo "\nIn a branch a state shows\n";
+$out = $render(
+	'<div>'
+	. '<section id="direct"><sc-if value="{{ open }}"><dc-import name="Badge" label="Direct"></dc-import><p>after</p></sc-if></section>'
+	. '<section id="nested"><sc-if value="{{ open }}"><sc-if value="{{ true }}"><dc-import name="Badge" label="Nested"></dc-import></sc-if></sc-if></section>'
+	. '<section id="loop"><sc-if value="{{ open }}"><sc-for list="{{ items }}" as="item"><dc-import name="Badge" label="{{ item.name }}"></dc-import></sc-for></sc-if></section>'
+	. '<section id="shut"><sc-if value="{{ !open }}"><dc-import name="Badge" label="Shut"></dc-import></sc-if></section>'
+	. '<section id="phone"><sc-if value="{{ isMobile }}"><dc-import name="Badge" label="{{ sizeLabel }}"></dc-import></sc-if></section>'
+	. '<section id="placed" style="position:relative"><sc-if value="{{ open }}"><dc-import name="Badge" label="Placed" style="position:absolute;top:0"></dc-import></sc-if></section>'
+	. '<button onClick="{{ toggle }}">t</button></div>'
+);
+$s   = $sections( $out['html'] );
+$expect( 'no import is left in the page as a <dc-import> element', ! str_contains( $out['html'], '<dc-import' ), substr( $out['html'], 0, 200 ) );
+$expect( 'a part in a branch shown when a state is on is drawn, hidden until then, on the element it is drawn in', str_starts_with( $s['direct'] ?? '', '<div class="dxui-on-open hidden"><span class="badge ' ) && $texts( $s['direct'] ?? '' ) === array( 'Direct' ), substr( $s['direct'] ?? '', 0, 160 ) );
+$expect( '…and what follows it in the branch still carries the branch\'s classes', str_contains( $s['direct'] ?? '', '<p class="dxui-on-open hidden">after</p>' ) );
+$expect( 'under a nested <sc-if> too: hidden until the state is on, where it was always shown', str_starts_with( $s['nested'] ?? '', '<div class="dxui-on-open hidden"><span class="badge ' ), substr( $s['nested'] ?? '', 0, 160 ) );
+$expect( 'and each copy of a loop in the branch', substr_count( $s['loop'] ?? '', '<div class="dxui-on-open hidden"><span class="badge ' ) === 2 && $texts( $s['loop'] ?? '' ) === array( 'Alpha', 'Beta' ), substr( $s['loop'] ?? '', 0, 200 ) );
+$expect( 'a part shown until the state is on is shown, and hidden while it is', str_starts_with( $s['shut'] ?? '', '<div class="dxui-off-open"><span class="badge ' ), substr( $s['shut'] ?? '', 0, 160 ) );
+$expect( 'a part in a phone\'s branch shows on phones only, drawn with the phone\'s props, once', str_starts_with( $s['phone'] ?? '', '<div class="dxui-dc-mobile"><span class="badge ' ) && $texts( $s['phone'] ?? '' ) === array( 'Phone' ), substr( $s['phone'] ?? '', 0, 160 ) );
+$expect( 'a part placed with a style in a branch: one element, with the branch\'s classes and the place', str_starts_with( $s['placed'] ?? '', '<div class="dxui-on-open hidden" style="position:absolute;top:0"><span class="badge ' ), substr( $s['placed'] ?? '', 0, 160 ) );
 
 echo "\nThrough the converter\n";
 $dir = trailingslashit( get_temp_dir() ) . 'dx-ui-verify-dc-import-props-' . wp_generate_password( 8, false, false );

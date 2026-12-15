@@ -423,14 +423,21 @@ final class Dc_Renderer {
 	 * What the import gives that differs on a phone is drawn twice, each copy on its own side of the breakpoint; what changes
 	 * with any other state is drawn as it first shows, and reported.
 	 *
+	 * In a branch a state shows, the part is drawn as it shows there, and the classes that show and hide the branch stand on
+	 * the element it is drawn in: a part has no element of its own to carry them.
+	 *
 	 * The page's first and last imports are its header and its footer — that is how a Claude Design site shares them — so
 	 * the part is drawn as that landmark, and the import makes the site's header and footer like a page that writes its own.
 	 * An import of a part the export does not hold is not drawn, and is reported, as before.
 	 *
 	 * @param array<int, array<string, mixed>> $loop
 	 * @param array<string, mixed>             $gate
+	 * @param array<int, string>               $marks Classes from an enclosing gated branch.
 	 */
-	private function render_import( \DOMElement $node, string $tag, array $loop, int $primary, array $gate ): string {
+	private function render_import( \DOMElement $node, string $tag, array $loop, int $primary, array $gate, array $marks = array() ): string {
+		foreach ( $this->pending_marks as $pending ) {
+			$marks = array_merge( $marks, $pending );
+		}
 		$name = trim( (string) $node->getAttribute( 'name' ) );
 		if ( $name === '' ) {
 			$name = trim( (string) $node->getAttribute( 'component' ) );
@@ -451,13 +458,13 @@ final class Dc_Renderer {
 		}
 		$all = array_unique( array_merge( $sides[0], $sides[1] ) );
 		if ( count( $all ) > 1 && ! isset( $gate['mobile'] ) && count( array_unique( $sides[0] ) ) === 1 && count( array_unique( $sides[1] ) ) === 1 ) {
-			$html = $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[0] ) ], 'dxui-dc-desktop' )
-				. $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[1] ) ], 'dxui-dc-mobile' );
+			$html = $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[0] ) ], array_merge( $marks, array( 'dxui-dc-desktop' ) ) )
+				. $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[1] ) ], array_merge( $marks, array( 'dxui-dc-mobile' ) ) );
 		} else {
 			if ( count( $all ) > 1 ) {
 				$this->notes[] = '<' . $tag . ' name="' . $name . '"> props that change with state are drawn as they first show';
 			}
-			$html = $this->draw_part( $name, $part, $given[ $primary ], '' );
+			$html = $this->draw_part( $name, $part, $given[ $primary ], $marks );
 		}
 
 		return self::as_landmark( $html, self::landmark_of( $node ) );
@@ -465,12 +472,13 @@ final class Dc_Renderer {
 
 	/**
 	 * One drawing of a part, with these props, in the element the runtime draws it in when it has to stand somewhere or show
-	 * on one side of the breakpoint only.
+	 * only on one side of the breakpoint or in one state.
 	 *
 	 * @param array{template?: string, script?: string, props?: mixed} $part
 	 * @param array{props: array<string, mixed>, style: string}       $given
+	 * @param array<int, string>                                       $classes
 	 */
-	private function draw_part( string $name, array $part, array $given, string $side ): string {
+	private function draw_part( string $name, array $part, array $given, array $classes ): string {
 		$script = new Dc_Script( (string) ( $part['script'] ?? '' ), is_array( $part['props'] ?? null ) ? $part['props'] : array() );
 		$sub    = ( new self( $script->with_props( $given['props'] ) ) )
 			->with_components( $this->components, array_merge( $this->importing, array( $name ) ) )
@@ -492,11 +500,12 @@ final class Dc_Renderer {
 				$this->scroll[ substr( $pair, 0, $at ) ] = (int) substr( $pair, $at + 1 );
 			}
 		}
-		if ( $given['style'] === '' && $side === '' ) {
+		$classes = array_values( array_unique( array_filter( array_map( 'trim', $classes ) ) ) );
+		if ( $given['style'] === '' && $classes === array() ) {
 			return $out['html'];
 		}
 
-		return '<div' . ( $side !== '' ? ' class="' . $side . '"' : '' ) . ( $given['style'] !== '' ? ' style="' . esc_attr( $given['style'] ) . '"' : '' ) . '>' . $out['html'] . '</div>';
+		return '<div' . ( $classes !== array() ? ' class="' . esc_attr( implode( ' ', $classes ) ) . '"' : '' ) . ( $given['style'] !== '' ? ' style="' . esc_attr( $given['style'] ) . '"' : '' ) . '>' . $out['html'] . '</div>';
 	}
 
 	/**
@@ -937,6 +946,10 @@ final class Dc_Renderer {
 				if ( $tag === 'sc-if' || $tag === 'sc-for' ) {
 					// Marks fall through a nested directive onto ITS element children.
 					$out .= $this->with_pending_marks( $marks, fn() => $this->render_node( $child, $loop, $primary, $gate ) );
+					continue;
+				}
+				if ( $tag === 'dc-import' || $tag === 'x-import' ) {
+					$out .= $this->render_import( $child, $tag, $loop, $primary, $gate, $marks );
 					continue;
 				}
 				$out .= $this->render_element( $child, $tag, $loop, $primary, $gate, $marks );
