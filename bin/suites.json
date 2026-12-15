@@ -51,6 +51,7 @@
 		{ "file": "verify-jsx-raw-text.php", "group": "ci" },
 		{ "file": "verify-jsx-attr-names.php", "group": "ci" },
 		{ "file": "verify-menu-button-dropdown.php", "group": "ci" },
+		{ "file": "verify-countup.php", "group": "ci" },
 		{ "file": "verify-old-site-links.php", "group": "ci" },
 		{ "file": "verify-libraries.php", "group": "ci" },
 		{ "file": "verify-lovable-zip.php", "group": "ci", "note": "the archive half runs only where GTM Strategy Hub.zip is (DXUI_DESIGN_ZIPS); the rest always" },

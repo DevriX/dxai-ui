@@ -7633,16 +7633,56 @@ final class Jsx_Compiler {
 	}
 
 	/**
+	 * A counter as the span Motion_Runtime counts up, its text the final value.
+	 *
+	 * The number is the first of `value` (a design's own counter), `end`
+	 * (react-countup), `to` and `target` that holds one: only `value` was read,
+	 * so `<CountUp end={500} suffix="+" />` came out as "0+". `prefix`,
+	 * `decimals` and `separator` are read as react-countup reads them and
+	 * written only when they say something, so a plain counter keeps the shape
+	 * dx-ui/countup holds. Without `decimals` the runtime keeps the digits the
+	 * number was written with.
+	 *
 	 * @param array<string, mixed> $attrs
 	 */
 	private function builtin_countup( array $attrs ): string {
-		$value  = $attrs['value'] ?? 0;
+		$raw = null;
+		foreach ( array( 'value', 'end', 'to', 'target' ) as $key ) {
+			if ( isset( $attrs[ $key ] ) && is_numeric( $this->stringify_attr( $attrs[ $key ] ) ) ) {
+				$raw = $this->stringify_attr( $attrs[ $key ] );
+				break;
+			}
+		}
 		$suffix = $this->stringify_attr( $attrs['suffix'] ?? '' );
-		$num    = is_numeric( $value ) ? (float) $value : 0;
-		$shown  = $this->stringify_attr( $value );
-		return '<span class="rv-num" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '">'
-			. esc_html( $shown . $suffix )
-			. '<span class="sr-only">' . esc_html( $shown . $suffix ) . '</span></span>';
+		$prefix = $this->stringify_attr( $attrs['prefix'] ?? '' );
+		$extra  = $prefix !== '' ? ' data-prefix="' . esc_attr( $prefix ) . '"' : '';
+		if ( $raw === null ) {
+			// Nothing to count ("24/7"): the text as written, which the runtime
+			// would otherwise have counted to 0.
+			$shown = $this->stringify_attr( $attrs['value'] ?? ( $attrs['end'] ?? 0 ) );
+
+			return '<span class="rv-num">' . esc_html( $prefix . $shown . $suffix ) . '</span>';
+		}
+		$num      = (float) $raw;
+		$written  = preg_match( '/^-?\d*\.(\d+)$/', trim( $raw ), $m ) ? strlen( $m[1] ) : 0;
+		$decimals = isset( $attrs['decimals'] ) && is_numeric( $this->stringify_attr( $attrs['decimals'] ) )
+			? max( 0, min( 10, (int) $this->stringify_attr( $attrs['decimals'] ) ) )
+			: $written;
+		$sep      = isset( $attrs['separator'] ) ? $this->stringify_attr( $attrs['separator'] ) : null;
+		$shown    = number_format( $num, $decimals, '.', $sep ?? '' );
+		// The runtime takes the digits data-countup has ("4.90" is written "4.9").
+		$carried = preg_match( '/\.(\d+)$/', (string) $num, $m ) ? strlen( $m[1] ) : 0;
+		if ( $decimals !== $carried ) {
+			$extra .= ' data-decimals="' . $decimals . '"';
+		}
+		if ( $sep !== null ) {
+			$extra .= ' data-separator="' . esc_attr( $sep ) . '"';
+		}
+		$text = $prefix . $shown . $suffix;
+
+		return '<span class="rv-num" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '"' . $extra . '>'
+			. esc_html( $text )
+			. '<span class="sr-only">' . esc_html( $text ) . '</span></span>';
 	}
 
 	/**

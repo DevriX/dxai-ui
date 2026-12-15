@@ -370,12 +370,35 @@ final class Motion_Runtime {
 		}
 		el.insertBefore(document.createTextNode(text), el.firstChild || null);
 	};
+	/*
+	 * A count as the design writes it: data-prefix and data-suffix around it,
+	 * data-decimals digits (else the digits data-countup has, so 4.9 does not
+	 * end as 5), grouped by data-separator when the design names one, else as
+	 * the visitor's locale groups it.
+	 */
+	var countText = function (el, n) {
+		var raw = el.getAttribute("data-countup") || el.getAttribute("data-to") || "0";
+		var given = el.getAttribute("data-decimals");
+		var digits = given !== null ? parseInt(given, 10) : ((raw.split(".")[1] || "").length);
+		var decimals = Math.min(10, Math.max(0, digits || 0));
+		var sep = el.getAttribute("data-separator");
+		var text;
+		if (sep !== null) {
+			var parts = n.toFixed(decimals).split(".");
+			parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+			text = parts.join(".");
+		} else if (decimals === 0) {
+			text = Math.round(n).toLocaleString();
+		} else {
+			text = n.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+		}
+		return (el.getAttribute("data-prefix") || "") + text + (el.getAttribute("data-suffix") || "");
+	};
 	root.querySelectorAll("[data-countup], .rv-num[data-to]").forEach(function (el) {
 		var value = parseFloat(el.getAttribute("data-countup") || el.getAttribute("data-to") || "0");
-		var suffix = el.getAttribute("data-suffix") || "";
 		var duration = parseInt(el.getAttribute("data-duration") || "900", 10);
 		if (reduce || !("IntersectionObserver" in window)) {
-			setCount(el, Math.round(value).toLocaleString() + suffix);
+			setCount(el, countText(el, value));
 			return;
 		}
 		var ran = false;
@@ -390,7 +413,7 @@ final class Motion_Runtime {
 				var tick = function (t) {
 					var p = Math.min(1, (t - start) / duration);
 					var eased = 1 - Math.pow(1 - p, 3);
-					setCount(el, Math.round(value * eased).toLocaleString() + suffix);
+					setCount(el, countText(el, value * eased));
 					if (p < 1) {
 						requestAnimationFrame(tick);
 					}
