@@ -70,6 +70,20 @@ final class Dc_Renderer {
 	/** @var array<int, string> */
 	private array $outside = array();
 
+	/** @var array<string, array{ref: string, size: string, round: string}> State keys that hold a size the page measures (Dc_Script::mount_effects()). */
+	private array $measure = array();
+
+	/** @var array<string, array<string, mixed>> The values a variant renders with when a measured size is one of the probes, by "variant:key:probe". */
+	private array $probe_vals = array();
+
+	/**
+	 * The sizes a measured state is given to see what follows it: a property that changes with them, in pixels on one straight
+	 * line through all of them, is one the runtime can work out from the size the browser measures. Small ones too, and odd: a
+	 * floor (`Math.max(hh, 150)`) or a fallback (`hh || 130`) bends the line where a real size falls, and probes above it all
+	 * would see a line.
+	 */
+	private const PROBES = array( 1, 37, 211, 509, 1499 );
+
 	private int $seq = 0;
 	private string $css = '';
 	private int $breakpoint = 0;
@@ -181,7 +195,8 @@ final class Dc_Renderer {
 		$this->base_state = $state;
 		$this->scroll     = $effects['scroll'];
 		$this->outside    = $effects['outside'];
-		foreach ( $effects['open'] ?? array() as $open ) {
+		$this->measure    = $effects['measure'];
+		foreach ( $effects['open'] as $open ) {
 			$this->mount_attrs[] = array( 'selector' => (string) $open['selector'], 'attr' => (string) $open['attr'], 'done' => false );
 		}
 		foreach ( $effects['media'] as $key => $query ) {
@@ -1047,6 +1062,15 @@ final class Dc_Renderer {
 				$this->wire_handler( $name, $value, $loop, $primary, $classes, $data, $attrs );
 				continue;
 			}
+			// A ref is React's handle on the element, never an attribute of it. The element of a ref a size is measured of says so,
+			// for the runtime: `data-dxui-measured="hh:offsetHeight"`.
+			if ( $name === 'ref' ) {
+				$measured = $this->measured_of( $value, $loop, $primary );
+				if ( $measured !== '' ) {
+					$data['data-dxui-measured'] = trim( ( $data['data-dxui-measured'] ?? '' ) . ' ' . $measured );
+				}
+				continue;
+			}
 			if ( ! str_contains( $value, '{{' ) ) {
 				if ( in_array( $name, self::BOOLEAN_ATTRS, true ) && $value === '' ) {
 					continue;
@@ -1067,6 +1091,10 @@ final class Dc_Renderer {
 			if ( $name === 'style' ) {
 				$this_id = $this_id ?: ++$this->seq;
 				$style_base = $this->project_style( $values, $primary, $this_id, $gate, $classes, $data );
+				$follows    = $this->measure !== array() ? $this->follows_measure( $value, $loop, $primary ) : '';
+				if ( $follows !== '' ) {
+					$data['data-dxui-measure'] = $follows;
+				}
 				continue;
 			}
 			if ( $name === 'class' ) {
@@ -1123,6 +1151,123 @@ final class Dc_Renderer {
 		$html .= $this->render_children( $el, $loop, $primary, $gate );
 
 		return $html . '</' . $tag . '>';
+	}
+
+	/**
+	 * The sizes measured of the element a `ref` attribute names, as `key:size` pairs: `hh:offsetHeight` for the header whose
+	 * height `hh` holds, `hh:rectHeight:ceil` for one the design rounds up. '' for a ref nothing is measured of.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 */
+	private function measured_of( string $raw, array $loop, int $primary ): string {
+		if ( $this->measure === array() || ! str_contains( $raw, '{{' ) ) {
+			return '';
+		}
+		$ref  = $this->attribute_values( $raw, $loop )[ $primary ] ?? null;
+		$name = is_array( $ref ) ? (string) ( $ref[ Dc_Script::REF ] ?? '' ) : '';
+		$out  = array();
+		foreach ( $this->measure as $key => $m ) {
+			if ( $name !== '' && $m['ref'] === $name ) {
+				$out[] = $key . ':' . $m['size'] . ( $m['round'] !== '' ? ':' . $m['round'] : '' );
+			}
+		}
+
+		return implode( ' ', $out );
+	}
+
+	/**
+	 * The properties of a style that follow a size the page measures, for the runtime to work out from the size it measures:
+	 * `height:hh:1:0` is a height of 1 × hh + 0 pixels, the spacer under a fixed header (`height: {{ headerH }}`, headerH
+	 * `(hh || 130) + 'px'`). The style is rendered with the measured key at each of the probes; a property that changes with
+	 * it in pixels on a straight line follows it. One that changes any other way cannot be followed, is drawn as it first
+	 * renders, and is noted.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 */
+	private function follows_measure( string $raw, array $loop, int $primary ): string {
+		$tokens = array();
+		foreach ( $this->measure as $key => $m ) {
+			$decls = array();
+			foreach ( self::PROBES as $probe ) {
+				$vals = $this->probe_vals( $primary, $key, $probe );
+				$v    = preg_match( '/^\s*\{\{([\s\S]+?)\}\}\s*$/', $raw, $whole ) === 1
+					? $this->resolve( $whole[1], $vals, $loop[ $primary ] ?? array() )
+					: $this->joined( $raw, $vals, $loop[ $primary ] ?? array() );
+				$decls[ $probe ] = self::declarations( is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' ) );
+			}
+			$props = array_unique( array_merge( ...array_values( array_map( 'array_keys', $decls ) ) ) );
+			foreach ( $props as $prop ) {
+				$px = array();
+				foreach ( self::PROBES as $probe ) {
+					$px[ $probe ] = $decls[ $probe ][ $prop ] ?? null;
+				}
+				if ( count( array_unique( array_map( 'strval', $px ) ) ) === 1 ) {
+					continue;
+				}
+				foreach ( $px as $probe => $text ) {
+					if ( ! is_string( $text ) || preg_match( '/^(-?(?:\d+\.?\d*|\.\d+))px$/', trim( $text ), $num ) !== 1 ) {
+						$px = null;
+						break;
+					}
+					$px[ $probe ] = (float) $num[1];
+				}
+				$lo = self::PROBES[0];
+				$hi = self::PROBES[ count( self::PROBES ) - 1 ];
+				$a  = is_array( $px ) ? ( $px[ $hi ] - $px[ $lo ] ) / ( $hi - $lo ) : 0.0;
+				$b  = is_array( $px ) ? $px[ $lo ] - $a * $lo : 0.0;
+				$on = is_array( $px ) && array_filter( $px, static fn( float $v, int $probe ): bool => abs( $a * $probe + $b - $v ) > 0.01, ARRAY_FILTER_USE_BOTH ) === array();
+				if ( ! $on ) {
+					$this->notes[] = 'style ' . $prop . ' follows a size the page measures (' . $key . ') in a way the page cannot follow: drawn as it first renders';
+					continue;
+				}
+				$tokens[] = $prop . ':' . $key . ':' . self::number( $a ) . ':' . self::number( $b );
+			}
+		}
+
+		return implode( ' ', $tokens );
+	}
+
+	/**
+	 * What a variant renders with when the measured key holds a probe.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function probe_vals( int $variant, string $key, int $probe ): array {
+		$id = $variant . ':' . $key . ':' . $probe;
+		if ( ! isset( $this->probe_vals[ $id ] ) ) {
+			$state                   = $this->variants[ $variant ]['state'] ?? $this->base_state;
+			$state[ $key ]           = $probe;
+			$this->probe_vals[ $id ] = $this->script->render_vals( $state );
+		}
+
+		return $this->probe_vals[ $id ];
+	}
+
+	/**
+	 * A mixed attribute (`height:{{ headerH }}`) as one string, for one set of values.
+	 *
+	 * @param array<string, mixed> $vals
+	 * @param array<string, mixed> $loop
+	 */
+	private function joined( string $raw, array $vals, array $loop ): string {
+		$s = '';
+		foreach ( preg_split( '/\{\{([\s\S]+?)\}\}/', $raw, -1, PREG_SPLIT_DELIM_CAPTURE ) ?: array( $raw ) as $k => $part ) {
+			if ( $k % 2 === 1 ) {
+				$v  = $this->resolve( $part, $vals, $loop );
+				$s .= $v === null ? '' : Dc_Js::to_string( $v );
+			} else {
+				$s .= $part;
+			}
+		}
+
+		return $s;
+	}
+
+	/** A number as short as it is exact: 1, 0.5, -12. */
+	private static function number( float $n ): string {
+		$r = round( $n, 4 );
+
+		return (string) ( floor( $r ) === $r ? (int) $r : $r );
 	}
 
 	/**

@@ -1195,6 +1195,71 @@ final class Motion_Runtime {
 			});
 		}
 	}
+	/*
+	 * A size the page measures of one of its elements, which another follows: the design's ResizeObserver that put a fixed
+	 * header's height in its state, and the box under the header that takes it so the page starts below it. The element says
+	 * what is measured of it, `data-dxui-measured="hh:offsetHeight"`; what follows it says how, `data-dxui-measure=
+	 * "height:hh:1:0"` (a height of 1 × hh + 0px). The page is drawn with the size the design starts with; from here it is the
+	 * element's, as it changes (fonts arriving, the width). Not a state of the machine: it runs where the Interactivity API
+	 * drives the states too. The element is looked for in this scope, then in the page (a header can be drawn outside it), and
+	 * of its copies the one shown (a copy for another width has no box).
+	 */
+	var measureSpecs = [];
+	root.querySelectorAll("[data-dxui-measure]").forEach(function (el) {
+		tokens(el.getAttribute("data-dxui-measure")).forEach(function (spec) {
+			var p = spec.split(":");
+			if (p.length !== 4 || !p[0] || !p[1]) { return; }
+			measureSpecs.push({ el: el, prop: p[0], key: p[1], a: parseFloat(p[2]) || 0, b: parseFloat(p[3]) || 0 });
+		});
+	});
+	if (measureSpecs.length) {
+		var measuredIn = function (scope, key) {
+			var found = [];
+			scope.querySelectorAll("[data-dxui-measured]").forEach(function (el) {
+				tokens(el.getAttribute("data-dxui-measured")).forEach(function (pair) {
+					var cut = pair.indexOf(":");
+					var how = pair.slice(cut + 1).split(":");
+					if (cut > 0 && pair.slice(0, cut) === key) { found.push({ el: el, size: how[0], round: how[1] || "" }); }
+				});
+			});
+			return found;
+		};
+		var sources = {};
+		measureSpecs.forEach(function (spec) {
+			if (!sources[spec.key]) {
+				var own = measuredIn(root, spec.key);
+				sources[spec.key] = own.length ? own : measuredIn(document, spec.key);
+			}
+		});
+		var sizeOf = function (source) {
+			var el = source.el, size = null;
+			if (source.size === "rectHeight" || source.size === "rectWidth") {
+				var box = el.getBoundingClientRect();
+				size = source.size === "rectHeight" ? box.height : box.width;
+			} else if (typeof el[source.size] === "number") {
+				size = el[source.size];
+			}
+			// Rounded as the design rounds it (Math.ceil(…)).
+			return size !== null && (source.round === "ceil" || source.round === "floor" || source.round === "round") ? Math[source.round](size) : size;
+		};
+		var applyMeasure = function () {
+			measureSpecs.forEach(function (spec) {
+				var shown = (sources[spec.key] || []).filter(function (source) { return source.el.getClientRects().length > 0; })[0];
+				var size = shown ? sizeOf(shown) : null;
+				if (size === null) { return; }
+				// Important: the size the design starts with can be a class that is (an imported style becomes one).
+				spec.el.style.setProperty(spec.prop, Math.round((spec.a * size + spec.b) * 100) / 100 + "px", "important");
+			});
+		};
+		if (window.ResizeObserver) {
+			var watch = new ResizeObserver(applyMeasure);
+			Object.keys(sources).forEach(function (key) {
+				sources[key].forEach(function (source) { watch.observe(source.el); });
+			});
+		}
+		window.addEventListener("resize", applyMeasure);
+		applyMeasure();
+	}
 	root.querySelectorAll(".rv-mbp, [data-dxui-method], .dxui-method").forEach(function (wrap) {
 		var rows = wrap.querySelectorAll(".rv-mbp-row");
 		var nums = wrap.querySelectorAll(".rv-mbp-numline");
@@ -1883,6 +1948,8 @@ JS;
 			|| str_contains( $hay, 'role="tab"' )
 			|| str_contains( $hay, 'role="combobox"' )
 			|| str_contains( $hay, 'data-state' )
+			// A size the page measures, which another element follows (a fixed header's height, the box under it).
+			|| str_contains( $hay, 'data-dxui-measure' )
 		) {
 			return self::javascript();
 		}

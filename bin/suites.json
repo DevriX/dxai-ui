@@ -58,6 +58,7 @@
 		{ "file": "verify-runtime-refresh.php", "group": "ci" },
 		{ "file": "verify-preset-fallbacks.php", "group": "ci" },
 		{ "file": "verify-dc-import-props.php", "group": "ci" },
+		{ "file": "verify-dc-measure.php", "group": "ci" },
 		{ "file": "verify-old-site-links.php", "group": "ci" },
 		{ "file": "verify-libraries.php", "group": "ci" },
 		{ "file": "verify-lovable-zip.php", "group": "ci", "note": "the archive half runs only where GTM Strategy Hub.zip is (DXUI_DESIGN_ZIPS); the rest always" },
@@ -122,6 +123,7 @@
 		{ "file": "verify-picked-item.cjs", "group": "browser", "needs": "a browser and PHP (no site)" },
 		{ "file": "verify-rail.cjs", "group": "browser", "needs": "a browser and a test site" },
 		{ "file": "verify-dc-form-steps.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
+		{ "file": "verify-dc-measure.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-reveal.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-video-facade-view.cjs", "group": "browser", "needs": "a browser and a test site" },
 		{ "file": "verify-windowed-list.cjs", "group": "browser", "needs": "a browser and a test site" }

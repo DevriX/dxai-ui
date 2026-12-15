@@ -17,14 +17,25 @@ namespace DX_UI\Compiler;
  * state and, to know what the page looks like after a click or on a phone,
  * for every state a handler or a media query can put the component in.
  *
- * Besides evaluating, it reads three things off `componentDidMount()` that
+ * Besides evaluating, it reads four things off `componentDidMount()` that
  * no template attribute records: which state keys follow a `matchMedia()`
  * query (responsive layout done in JavaScript, which the page has to redo
  * with CSS), which follow `window.scrollY` (a header that changes once the
- * page is scrolled), and which a document-level click resets (a dropdown
- * that closes when you click elsewhere).
+ * page is scrolled), which a document-level click resets (a dropdown
+ * that closes when you click elsewhere), and which hold a size the page
+ * measures of one of its elements (the height of a fixed header, which the
+ * box under it takes so the page starts below it).
  */
 final class Dc_Script {
+
+	/** The key a ref field's value carries its name under (instance()). Not a key JavaScript code can read: it has no `.current` of its own. */
+	public const REF = '__dxui_ref';
+
+	/**
+	 * The sizes of an element a state can hold, as the runtime reads them (Motion_Runtime's `data-dxui-measured`): the element's
+	 * own properties, and the box `getBoundingClientRect()` gives.
+	 */
+	private const MEASURES = array( 'offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth', 'scrollHeight', 'scrollWidth' );
 
 	private Dc_Js $js;
 
@@ -165,6 +176,11 @@ final class Dc_Script {
 				continue;
 			}
 			$inst->fields[ $name ] = $this->js->evaluate( $ast, $this->globals, $inst );
+			// A ref (`headerRef = React.createRef()`) knows its name, so the element the template gives it (`ref="{{ headerRef }}"`)
+			// can be found again: it is the element a size is measured of (mount_effects()'s `measure`).
+			if ( $inst->fields[ $name ] === array( 'current' => null ) && self::is_ref( $ast ) ) {
+				$inst->fields[ $name ][ self::REF ] = $name;
+			}
 		}
 
 		return $inst;
@@ -207,7 +223,12 @@ final class Dc_Script {
 	/**
 	 * What `componentDidMount()` wires the state to.
 	 *
-	 * @return array{media: array<string, string>, scroll: array<string, int>, outside: array<int, string>, mount: array<string, mixed>}
+	 * `measure`: a state key that holds a size the page measures of one of its elements — `const hh = this.headerRef.current
+	 * .offsetHeight; this.setState({ hh })` in a ResizeObserver — with the ref of that element and the size: hh => [ref
+	 * headerRef, size offsetHeight, round '' (or ceil, floor, round: how the design rounds it)]. Its value is the browser's, so
+	 * it is evaluated once for the first render and the runtime follows it from there (Dc_Renderer).
+	 *
+	 * @return array{media: array<string, string>, scroll: array<string, int>, outside: array<int, string>, mount: array<string, mixed>, open: array<int, array{selector: string, attr: string}>, measure: array<string, array{ref: string, size: string, round: string}>}
 	 */
 	public function mount_effects(): array {
 		$out = array(
@@ -216,6 +237,7 @@ final class Dc_Script {
 			'outside' => array(),
 			'mount'   => array(),
 			'open'    => array(),
+			'measure' => array(),
 		);
 		$mount = $this->methods['componentDidMount'] ?? null;
 		if ( $mount === null ) {
@@ -293,6 +315,11 @@ final class Dc_Script {
 				}
 				$key  = (string) $prop['key'];
 				$expr = $prop['v'];
+				$measured = self::measured( $expr, $locals );
+				if ( $measured !== null ) {
+					$out['measure'][ $key ] = $measured;
+					continue;
+				}
 				if ( $expr['k'] === 'id' && isset( $locals[ (string) $expr['n'] ] ) ) {
 					$expr = $locals[ (string) $expr['n'] ];
 				}
@@ -315,6 +342,78 @@ final class Dc_Script {
 	}
 
 	/* ---------------------------------------------------------- helpers */
+
+	/** Whether a field's initialiser makes a ref: `React.createRef()`, `createRef()`, `React.useRef(…)`. */
+	private static function is_ref( array $ast ): bool {
+		if ( ( $ast['k'] ?? '' ) !== 'call' ) {
+			return false;
+		}
+		$f    = $ast['f'];
+		$name = $f['k'] === 'id' ? (string) $f['n'] : ( $f['k'] === 'mem' ? (string) $f['p'] : '' );
+
+		return in_array( $name, array( 'createRef', 'useRef' ), true );
+	}
+
+	/**
+	 * The ref and the size a state value measures: `el.offsetHeight` (or `el.getBoundingClientRect().height`) where `el` is
+	 * `this.headerRef.current`, written in place or through locals (`const el = this.headerRef.current; const r =
+	 * el.getBoundingClientRect(); … r.height`), and rounded as the design rounds it (`Math.ceil(r.height)`: `round` ceil). Only the
+	 * size itself: a value worked out from it is not one the runtime can follow, and stays as it first renders.
+	 *
+	 * @param array<string, mixed>               $expr
+	 * @param array<string, array<string, mixed>> $locals
+	 * @return array{ref: string, size: string, round: string}|null
+	 */
+	private static function measured( array $expr, array $locals ): ?array {
+		$expr  = self::through_locals( $expr, $locals );
+		$round = '';
+		// `Math.round(…)`, `Math.ceil(…)`, `Math.floor(…)` of the size.
+		if ( $expr['k'] === 'call' && count( $expr['args'] ) === 1 && $expr['f']['k'] === 'mem' && $expr['f']['o']['k'] === 'id' && $expr['f']['o']['n'] === 'Math'
+			&& in_array( $expr['f']['p'], array( 'round', 'ceil', 'floor' ), true ) ) {
+			$round = (string) $expr['f']['p'];
+			$expr  = self::through_locals( $expr['args'][0], $locals );
+		}
+		if ( $expr['k'] !== 'mem' ) {
+			return null;
+		}
+		$size = (string) $expr['p'];
+		$of   = self::through_locals( $expr['o'], $locals );
+		if ( in_array( $size, array( 'height', 'width' ), true ) ) {
+			// `el.getBoundingClientRect().height`
+			if ( $of['k'] !== 'call' || $of['f']['k'] !== 'mem' || $of['f']['p'] !== 'getBoundingClientRect' ) {
+				return null;
+			}
+			$size = 'rect' . ucfirst( $size );
+			$of   = self::through_locals( $of['f']['o'], $locals );
+		} elseif ( ! in_array( $size, self::MEASURES, true ) ) {
+			return null;
+		}
+		// `this.<ref>.current`
+		if ( $of['k'] !== 'mem' || $of['p'] !== 'current' || $of['o']['k'] !== 'mem' || $of['o']['o']['k'] !== 'this' ) {
+			return null;
+		}
+
+		return array(
+			'ref'   => (string) $of['o']['p'],
+			'size'  => $size,
+			'round' => $round,
+		);
+	}
+
+	/**
+	 * A name followed to what it was declared as, a few steps at most (a local can name another).
+	 *
+	 * @param array<string, mixed>               $expr
+	 * @param array<string, array<string, mixed>> $locals
+	 * @return array<string, mixed>
+	 */
+	private static function through_locals( array $expr, array $locals ): array {
+		for ( $i = 0; $i < 4 && $expr['k'] === 'id' && isset( $locals[ (string) $expr['n'] ] ); $i++ ) {
+			$expr = $locals[ (string) $expr['n'] ];
+		}
+
+		return $expr;
+	}
 
 	/** The script before its class: the declarations it makes for the component. */
 	private static function prelude( string $script ): string {

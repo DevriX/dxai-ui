@@ -66,6 +66,10 @@ jobs:
       - name: The page runtime moves a form in steps on its submit
         run: DXUI_PHP="$(command -v php)" node bin/verify-dc-form-steps.cjs
 
+      # A box under a fixed header is as high as the header, at every width and as it grows: a size the design measures is followed.
+      - name: The page runtime follows a size the design measures
+        run: DXUI_PHP="$(command -v php)" node bin/verify-dc-measure.cjs
+
       # A counter counts to the number the design wrote, with its prefix, decimals and separator, on every frame.
       - name: The page runtime counts a number as the design wrote it
         run: DXUI_PHP="$(command -v php)" node bin/verify-countup-runtime.cjs
