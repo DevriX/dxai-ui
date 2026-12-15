@@ -1641,7 +1641,15 @@ final class Jsx_Compiler {
 		 * the field wrapper is `space-y-2`, each one added 8px the design does
 		 * not have. React evaluates the guard; so does this now.
 		 */
-		$jsx     = $this->returns_early( $code, $scope ) ? '' : $this->extract_return_jsx( $code );
+		$early   = $this->returns_early( $code, $scope );
+		$jsx     = $early ? '' : $this->extract_return_jsx( $code );
+		/*
+		 * A component that returns JSX but whose JSX could not be read renders nothing: the page, or the part of it the
+		 * component is, is gone. Said, not silent (a quote in its text did this until Jsx_Scan read JSX text as text).
+		 */
+		if ( ! $early && $jsx === '' && preg_match( '/(?:\breturn|=>)\s*\(?\s*<[A-Za-z_>]/', $code ) === 1 ) {
+			$this->note_unevaluated( 'jsx-not-read', $code );
+		}
 		// The offsets are in the JSX as eval_jsx() reads it, trimmed.
 		$this->pick_panels = $this->pick_panels_of( trim( $jsx ) );
 		$html    = $jsx === '' ? '' : $this->eval_jsx( $jsx, $scope );
@@ -4502,62 +4510,11 @@ final class Jsx_Compiler {
 		return $out;
 	}
 
+	/**
+	 * Where the bracket at $open closes, or -1. JSX text is text: a quote in it opens no string (Jsx_Scan).
+	 */
 	private function match_pair( string $src, int $open ): int {
-		$pairs = array(
-			'(' => ')',
-			'[' => ']',
-			'{' => '}',
-		);
-		$open_ch = $src[ $open ];
-		if ( ! isset( $pairs[ $open_ch ] ) ) {
-			return -1;
-		}
-		$stack     = array( $pairs[ $open_ch ] );
-		$length    = strlen( $src );
-		$in_string = '';
-		$escape    = false;
-		for ( $i = $open + 1; $i < $length; $i++ ) {
-			$char = $src[ $i ];
-			if ( $in_string !== '' ) {
-				if ( $escape ) {
-					$escape = false;
-					continue;
-				}
-				if ( $char === '\\' && $in_string !== '`' ) {
-					$escape = true;
-					continue;
-				}
-				if ( $char === $in_string ) {
-					$in_string = '';
-				}
-				continue;
-			}
-			if ( $char === '"' || $char === '`' ) {
-				$in_string = $char;
-				continue;
-			}
-			if ( $char === "'" ) {
-				$prev = $i > 0 ? $src[ $i - 1 ] : '';
-				$nxt  = $i + 1 < $length ? $src[ $i + 1 ] : '';
-				if ( preg_match( '/[A-Za-z]/', $prev ) && preg_match( '/[A-Za-z]/', $nxt ) ) {
-					continue;
-				}
-				$in_string = "'";
-				continue;
-			}
-			if ( isset( $pairs[ $char ] ) ) {
-				$stack[] = $pairs[ $char ];
-				continue;
-			}
-			if ( $stack !== array() && $char === $stack[ count( $stack ) - 1 ] ) {
-				array_pop( $stack );
-				if ( $stack === array() ) {
-					return $i;
-				}
-			}
-		}
-
-		return -1;
+		return Jsx_Scan::close( $src, $open );
 	}
 
 	/**
