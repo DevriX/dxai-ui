@@ -68,8 +68,8 @@ final class Css_Scoper {
 				$i     = $chunk['next'];
 				continue;
 			}
-			$brace = strpos( $css, '{', $i );
-			if ( false === $brace ) {
+			$brace = self::find_outside( $css, '{', $i );
+			if ( $brace === -1 ) {
 				$out .= substr( $css, $i );
 				break;
 			}
@@ -119,19 +119,24 @@ final class Css_Scoper {
 	 */
 	private static function at_rule( string $css, int $start, string $scope ): array {
 		$length = strlen( $css );
-		$brace  = strpos( $css, '{', $start );
-		$semi   = strpos( $css, ';', $start );
+		$brace  = self::find_outside( $css, '{', $start );
+		$semi   = self::find_outside( $css, ';', $start );
 		$name   = strtolower( (string) preg_replace( '/^@([a-z-]+).*/is', '$1', substr( $css, $start, 40 ) ) );
 
-		if ( in_array( $name, array( 'import', 'charset', 'namespace' ), true ) || ( false === $brace && false !== $semi ) ) {
-			$stop = false !== $semi ? $semi + 1 : $length;
+		/*
+		 * An at-rule ends at its `;` or its block, whichever comes first: `@layer
+		 * a, b;` is a statement, and the rule after it is a rule of its own. Read
+		 * as the head of that rule's block, `.x` was left unscoped.
+		 */
+		if ( in_array( $name, array( 'import', 'charset', 'namespace' ), true ) || ( $semi !== -1 && ( $brace === -1 || $semi < $brace ) ) ) {
+			$stop = $semi !== -1 ? $semi + 1 : $length;
 			return array(
 				'css'  => substr( $css, $start, $stop - $start ),
 				'next' => $stop,
 			);
 		}
 
-		if ( false === $brace ) {
+		if ( $brace === -1 ) {
 			return array(
 				'css'  => substr( $css, $start ),
 				'next' => $length,
@@ -365,10 +370,27 @@ final class Css_Scoper {
 		return implode( ', ', $out );
 	}
 
-	private static function matching_brace( string $css, int $open ): int {
+	/**
+	 * Index of the `}` closing the `{` at $open; -1 when the sheet ends first.
+	 *
+	 * A brace in a quoted value, a comment or an unquoted `url()` is no brace.
+	 * Counted, `.a::after { content: "}" }` ended its rule inside the string,
+	 * and a `{` there left the rule open to the end of the sheet, so every rule
+	 * after it was written out unscoped, for the whole site.
+	 */
+	public static function matching_brace( string $css, int $open ): int {
 		$depth  = 0;
 		$length = strlen( $css );
 		for ( $i = $open; $i < $length; $i++ ) {
+			$i += strcspn( $css, '{}"\'/uU', $i );
+			if ( $i >= $length ) {
+				break;
+			}
+			$past = self::past_token( $css, $i );
+			if ( $past !== $i ) {
+				$i = $past - 1;
+				continue;
+			}
 			if ( $css[ $i ] === '{' ) {
 				++$depth;
 			} elseif ( $css[ $i ] === '}' ) {
@@ -380,5 +402,113 @@ final class Css_Scoper {
 		}
 
 		return -1;
+	}
+
+	/** The first of $chars at or after $from, outside comments, quoted values and unquoted `url()`; -1 when there is none. */
+	private static function find_outside( string $css, string $chars, int $from ): int {
+		$length = strlen( $css );
+		for ( $i = $from; $i < $length; $i++ ) {
+			$i += strcspn( $css, $chars . '"\'/uU', $i );
+			if ( $i >= $length ) {
+				break;
+			}
+			$past = self::past_token( $css, $i );
+			if ( $past !== $i ) {
+				$i = $past - 1;
+				continue;
+			}
+			if ( str_contains( $chars, $css[ $i ] ) ) {
+				return $i;
+			}
+		}
+
+		return -1;
+	}
+
+	/**
+	 * Where the comment, quoted value or unquoted `url()` that starts at $i
+	 * ends (the index after it); $i when none starts there.
+	 *
+	 * As CSS tokenizes them: a comment runs to its `*\/` or the end of the
+	 * sheet; a quoted value to its own quote, past `\` escapes (a `\` before a
+	 * line break continues the line), and an unclosed one stops at the line
+	 * break; an unquoted `url(` runs to its `)`.
+	 */
+	private static function past_token( string $css, int $i ): int {
+		$length = strlen( $css );
+		$ch     = $css[ $i ];
+		if ( $ch === '/' && ( $css[ $i + 1 ] ?? '' ) === '*' ) {
+			$close = strpos( $css, '*/', $i + 2 );
+
+			return false === $close ? $length : $close + 2;
+		}
+		if ( $ch === '"' || $ch === "'" ) {
+			for ( $j = $i + 1; $j < $length; $j++ ) {
+				$c = $css[ $j ];
+				if ( $c === '\\' ) {
+					$j += ( $css[ $j + 1 ] ?? '' ) === "\r" && ( $css[ $j + 2 ] ?? '' ) === "\n" ? 2 : 1;
+				} elseif ( $c === $ch ) {
+					return $j + 1;
+				} elseif ( $c === "\n" || $c === "\r" || $c === "\f" ) {
+					return $j;
+				}
+			}
+
+			return $length;
+		}
+		if ( ( $ch === 'u' || $ch === 'U' ) && preg_match( '/\Gurl\(\s*+[^"\'\s]/i', $css, $m, 0, $i ) === 1 && ( $i === 0 || preg_match( '/[\w\-\\\\\x80-\xff]/', $css[ $i - 1 ] ) !== 1 ) ) {
+			for ( $j = $i + 4; $j < $length; $j++ ) {
+				if ( $css[ $j ] === '\\' ) {
+					++$j;
+				} elseif ( $css[ $j ] === ')' ) {
+					return $j + 1;
+				}
+			}
+
+			return $length;
+		}
+
+		return $i;
+	}
+
+	/**
+	 * A `<style>` element's CSS under its `media`, as the browser applies it.
+	 *
+	 * `<style media="(max-width: 600px)">` holds rules for narrow screens only.
+	 * Taken into the design's stylesheet as written, they applied at every
+	 * width: a phone-only `display: none` hid its element on the desktop too.
+	 * No `media`, an empty one or `all` is every medium. A media list no
+	 * browser could read (a brace, a quote, a comment in it) matches nothing,
+	 * as a browser treats one it cannot parse; the rules are left out rather
+	 * than let it open or close a block of the stylesheet.
+	 */
+	public static function under_media( string $media, string $css ): string {
+		$media = trim( (string) preg_replace( '/\s+/', ' ', $media ) );
+		if ( $media === '' || strtolower( $media ) === 'all' || trim( $css ) === '' ) {
+			return $css;
+		}
+		if ( strpbrk( $media, '{};"\'\\' ) !== false || str_contains( $media, '/*' ) ) {
+			return '';
+		}
+
+		return '@media ' . $media . " {\n" . $css . "\n}";
+	}
+
+	/**
+	 * The CSS of each `<style>` element in $html, in order, as written but
+	 * under its `media` (under_media()).
+	 *
+	 * @return array<int, string>
+	 */
+	public static function style_elements( string $html ): array {
+		$out = array();
+		if ( preg_match_all( '/<style\b([^>]*)>([\s\S]*?)<\/style>/i', $html, $m, PREG_SET_ORDER ) ) {
+			foreach ( $m as $row ) {
+				$media = preg_match( '/\smedia\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $row[1], $mm ) === 1 ? html_entity_decode( $mm[1] . ( $mm[2] ?? '' ) . ( $mm[3] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
+				$out[] = self::under_media( $media, $row[2] );
+			}
+		}
+
+		return $out;
 	}
 }

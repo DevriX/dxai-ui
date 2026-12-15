@@ -468,8 +468,9 @@ final class Design_Tokens {
 		if ( $html === '' ) {
 			return $out;
 		}
-		if ( preg_match_all( '#<style\b[^>]*>(.*?)</style>#is', $html, $sm ) ) {
-			$out = self::parse_css( self::strip_own_tokens( implode( "\n", $sm[1] ) ), $classes );
+		$styles = Css_Scoper::style_elements( $html );
+		if ( $styles !== array() ) {
+			$out = self::parse_css( self::strip_own_tokens( implode( "\n", $styles ) ), $classes );
 		}
 		if ( preg_match_all( '/\sstyle\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $html, $am, PREG_SET_ORDER ) ) {
 			foreach ( $am as $row ) {

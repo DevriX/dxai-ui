@@ -750,7 +750,7 @@ final class Source_Compiler {
 			foreach ( $elements as $element ) {
 				$tag = strtolower( $element->tagName );
 				if ( $tag === 'style' ) {
-					$hover_css .= trim( (string) $element->textContent ) . "\n";
+					$hover_css .= trim( Css_Scoper::under_media( $element->getAttribute( 'media' ), trim( (string) $element->textContent ) ) ) . "\n";
 					continue;
 				}
 				if ( ! in_array( $tag, array( 'script', 'noscript', 'template', 'link', 'meta' ), true ) ) {
@@ -1211,12 +1211,10 @@ final class Source_Compiler {
 			if ( ! preg_match( '/\.(?:dc\.)?html?$/i', str_replace( '\\', '/', (string) $path ) ) ) {
 				continue;
 			}
-			if ( preg_match_all( '/<style\b[^>]*>([\s\S]*?)<\/style>/i', $code, $m ) ) {
-				foreach ( $m[1] as $css ) {
-					$css = trim( (string) $css );
-					if ( $css !== '' ) {
-						$chunks[] = $css;
-					}
+			foreach ( Css_Scoper::style_elements( $code ) as $css ) {
+				$css = trim( $css );
+				if ( $css !== '' ) {
+					$chunks[] = $css;
 				}
 			}
 		}

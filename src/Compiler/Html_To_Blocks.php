@@ -374,10 +374,11 @@ final class Html_To_Blocks {
 	 * Take an inline `<style>` element's rules into the collected CSS.
 	 *
 	 * A component rendered N times emits N identical blocks, so identical
-	 * rules are kept once.
+	 * rules are kept once. A `media` on the element stays with its rules
+	 * (Css_Scoper::under_media()).
 	 */
 	private function collect_style( \DOMElement $node ): void {
-		$css = trim( (string) $node->textContent );
+		$css = trim( Css_Scoper::under_media( $node->getAttribute( 'media' ), trim( (string) $node->textContent ) ) );
 		if ( $css === '' ) {
 			return;
 		}

@@ -476,50 +476,8 @@ final class Design_Css {
 		return $css;
 	}
 
-	/**
-	 * Index of the `}` closing the `{` at $open.
-	 *
-	 * Comments and quoted values are skipped: a `}` inside either is not a
-	 * brace, and counting it split a rule in the middle of a `content: "…"`
-	 * declaration.
-	 */
+	/** Index of the `}` closing the `{` at $open: Css_Scoper::matching_brace(), which skips comments, quoted values and unquoted `url()`. */
 	private static function matching_brace( string $css, int $open ): int {
-		$depth  = 0;
-		$length = strlen( $css );
-
-		for ( $i = $open; $i < $length; $i++ ) {
-			$ch = $css[ $i ];
-
-			if ( $ch === '/' && $i + 1 < $length && $css[ $i + 1 ] === '*' ) {
-				$close = strpos( $css, '*/', $i + 2 );
-				if ( false === $close ) {
-					return -1;
-				}
-				$i = $close + 1;
-				continue;
-			}
-			if ( $ch === '"' || $ch === "'" ) {
-				for ( ++$i; $i < $length; $i++ ) {
-					if ( $css[ $i ] === '\\' ) {
-						++$i;
-						continue;
-					}
-					if ( $css[ $i ] === $ch ) {
-						break;
-					}
-				}
-				continue;
-			}
-			if ( $ch === '{' ) {
-				++$depth;
-			} elseif ( $ch === '}' ) {
-				--$depth;
-				if ( $depth === 0 ) {
-					return $i;
-				}
-			}
-		}
-
-		return -1;
+		return Css_Scoper::matching_brace( $css, $open );
 	}
 }
