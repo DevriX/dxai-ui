@@ -19,6 +19,7 @@
 		{ "file": "verify-background-color.php", "group": "ci" },
 		{ "file": "verify-base-theme.php", "group": "ci" },
 		{ "file": "verify-bootstrap.php", "group": "ci" },
+		{ "file": "verify-canvas-theme-sheets.php", "group": "ci" },
 		{ "file": "verify-chrome-choice.php", "group": "ci" },
 		{ "file": "verify-chrome-rules.php", "group": "ci" },
 		{ "file": "verify-composer-icons.php", "group": "ci" },

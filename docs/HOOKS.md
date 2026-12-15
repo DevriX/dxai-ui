@@ -104,7 +104,7 @@ The template a design's pages are given when they are made.
 @param string $slug 'dxui-template.php' (the default), 'dxui-blank.php', or 'default' (the theme's Default template: the theme's
                     header and footer, the design's sections kept off its CSS).
 
-- `src/Theme/Blank_Template.php:121` — value and arguments: `self::TEMPLATE`
+- `src/Theme/Blank_Template.php:124` — value and arguments: `self::TEMPLATE`
 
 ### dx_ui_default_template_draws_design
 
@@ -114,7 +114,7 @@ or by the theme, as any page of its own (the default: the theme's header and foo
 @param bool $draws   Draw it as the design (default false).
 @param int  $post_id The page, 0 when the import asks which template to give a new page.
 
-- `src/Theme/Blank_Template.php:91` — value and arguments: `false`, `$post_id`
+- `src/Theme/Blank_Template.php:94` — value and arguments: `false`, `$post_id`
 
 ### dx_ui_design_system
 

@@ -37,6 +37,9 @@ final class Blank_Template {
 	/** The theme's Default template, as `_wp_page_template` stores it. A design's page on it is drawn as on the DX template. */
 	public const DEFAULT = 'default';
 
+	/** The theme's styles a canvas page goes without: theme.json's, and core's defaults for a classic theme. */
+	private const THEME_SHEETS = array( 'global-styles', 'classic-theme-styles' );
+
 	/**
 	 * The two canvas template files.
 	 *
@@ -128,6 +131,9 @@ final class Blank_Template {
 		add_filter( 'theme_page_templates', array( $this, 'register_template' ) );
 		add_filter( 'template_include', array( $this, 'include_template' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_canvas' ), 100 );
+		// Just before <head>'s styles print, and before the late ones in the footer.
+		add_action( 'wp_print_styles', array( $this, 'empty_theme_sheets' ), PHP_INT_MAX );
+		add_action( 'wp_print_footer_scripts', array( $this, 'empty_theme_sheets' ), 9 );
 	}
 
 	/**
@@ -173,7 +179,7 @@ final class Blank_Template {
 			DX_UI_VERSION
 		);
 
-		foreach ( array( 'global-styles', 'classic-theme-styles' ) as $handle ) {
+		foreach ( self::THEME_SHEETS as $handle ) {
 			wp_dequeue_style( $handle );
 		}
 
@@ -205,6 +211,27 @@ final class Blank_Template {
 			wp_register_style( 'dx-ui-tokens', false, array(), DX_UI_VERSION );
 			wp_enqueue_style( 'dx-ui-tokens' );
 			wp_add_inline_style( 'dx-ui-tokens', $tokens );
+		}
+	}
+
+	/**
+	 * The theme's sheets stay off a canvas page also when another style asks for them. Dequeued, a handle still prints when a
+	 * style that prints names it as a dependency, and core's block custom CSS (a block's "Additional CSS", WordPress 7.0) is
+	 * registered with `global-styles` as one: a block with CSS of its own — the plugin's YouTube facade has some, and anyone can
+	 * type some in the editor — brought the whole theme.json sheet back at the end of the page, Twenty Twenty-Five's 1.2rem
+	 * block gap with it (a design's header moved 19px down from the top). Each handle stays registered, so what depends on it
+	 * still prints, and has nothing left to print itself.
+	 */
+	public function empty_theme_sheets(): void {
+		if ( ! is_singular() || ! self::is_canvas( (int) get_queried_object_id() ) ) {
+			return;
+		}
+		$styles = wp_styles();
+		foreach ( self::THEME_SHEETS as $handle ) {
+			if ( isset( $styles->registered[ $handle ] ) && ! in_array( $handle, $styles->done, true ) ) {
+				wp_deregister_style( $handle );
+				wp_register_style( $handle, false, array(), DX_UI_VERSION );
+			}
 		}
 	}
 }
