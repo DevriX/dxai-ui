@@ -246,5 +246,29 @@ $expect( 'an export with .dc.html pages keeps to them: an index.html beside them
 $plain = $read( 'xdc-plain', array( 'index.html' => '<!DOCTYPE html><html><body><x-dc><div><h1>Template only</h1></div></x-dc></body></html>' ) );
 $expect( 'an HTML page with an <x-dc> template and no component script stays a generated design', ! is_wp_error( $plain ) && 'dc-zip' !== $plain->kind, is_wp_error( $plain ) ? $plain->get_error_message() : $plain->kind );
 
+echo "\nThe export's preview picture beside the page\n";
+// An export can put its preview picture, <template id="__bundler_thumbnail">, beside the page's root <div>.
+// Counted, the root was not unwrapped: the page became one band, with no header, menu or footer.
+$thumb  = '<template id="__bundler_thumbnail"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#123"></rect></svg></template>';
+$bands  = '<header><nav><a href="#about">About</a> <a href="#contact">Contact</a></nav></header><main><section><h1>Thumb builds decks</h1></section><section id="about"><p>Since 1980.</p></section></main><footer><p>Thumb Inc.</p></footer>';
+$titled = static fn( array $r ): array => array_values( array_map( static fn( $x ) => (string) $x['title'], $r['structures'] ?? array() ) );
+$held   = static fn( array $r ): string => implode( '', array_column( $r['structures'] ?? array(), 'source_html' ) );
+$bare   = $read( 'thumb-none', array( 'Thumb.dc.html' => $dc( '<div style="max-width:100%;overflow-x:clip">' . $bands . '</div>' ) ) );
+$base   = is_wp_error( $bare ) ? array() : ( new Source_Compiler() )->compile( $bare );
+$beside = $read( 'thumb-beside', array( 'Thumb.dc.html' => $dc( $thumb . '<div style="max-width:100%;overflow-x:clip">' . $bands . '</div>' ) ) );
+$br     = is_wp_error( $beside ) ? array() : ( new Source_Compiler() )->compile( $beside );
+$bt     = $types( $br['structures'] ?? array() );
+$expect( 'a page with the picture beside its root is read as the same page without it: header, bands, footer', $bt === $types( $base['structures'] ?? array() ) && ( $bt[0] ?? '' ) === 'header' && 'footer' === end( $bt ) && count( $bt ) > 3, wp_json_encode( array( $bt, $types( $base['structures'] ?? array() ) ) ) );
+$expect( '…with the same markup, band for band', $held( $br ) === $held( $base ) && $held( $br ) !== '', substr( $held( $br ), 0, 200 ) );
+$expect( '…its menu read from the header', array_column( $br['structures'][0]['menu_items'] ?? array(), 'label' ) === array( 'About', 'Contact' ), wp_json_encode( $br['structures'][0]['menu_items'] ?? null ) );
+$expect( '…and the picture is no band of it, and nowhere in it', ! in_array( '__bundler_thumbnail', array_map( 'strtolower', $titled( $br ) ), true ) && ! str_contains( $held( $br ), '<template' ) && ! str_contains( $held( $br ), '#123' ), wp_json_encode( $titled( $br ) ) );
+$loose = $read( 'thumb-loose', array( 'Thumb.dc.html' => $dc( $thumb . $bands ) ) );
+$lr    = is_wp_error( $loose ) ? array() : ( new Source_Compiler() )->compile( $loose );
+$lt    = $types( $lr['structures'] ?? array() );
+$expect( 'a page with no root around its bands, the picture first: the header is still the first band', ( $lt[0] ?? '' ) === 'header' && 'footer' === end( $lt ) && ! str_contains( $held( $lr ), '<template' ), wp_json_encode( $lt ) );
+$inner = $read( 'thumb-inner', array( 'Thumb.dc.html' => $dc( '<div style="max-width:100%;overflow-x:clip">' . $thumb . $bands . '</div>' ) ) );
+$ir    = is_wp_error( $inner ) ? array() : ( new Source_Compiler() )->compile( $inner );
+$expect( 'the picture inside the root, among the bands, is no band either', $types( $ir['structures'] ?? array() ) === $types( $base['structures'] ?? array() ) && ! str_contains( $held( $ir ), '<template' ), wp_json_encode( $types( $ir['structures'] ?? array() ) ) );
+
 echo "\n$pass passed, $fail failed\n";
 exit( $fail > 0 ? 1 : 0 );

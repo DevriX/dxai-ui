@@ -381,11 +381,24 @@ final class Source_Compiler {
 			return array();
 		}
 
-		// Unwrap the template's single root <div>: it is the page.
+		/*
+		 * Unwrap the template's single root <div>: it is the page. A
+		 * <template> is never shown, so it is no part of the page: an export
+		 * can put `<template id="__bundler_thumbnail">` (its preview picture)
+		 * beside the root, and counted, the root was not unwrapped and the
+		 * whole page became one band, with no header, menu or footer. The
+		 * HTML path leaves it out the same way (compile_html_document()).
+		 */
+		$shown         = static fn( \DOMNode $parent ): array => array_values(
+			array_filter(
+				iterator_to_array( $parent->childNodes ),
+				static fn( $n ) => $n instanceof \DOMElement && strtolower( $n->tagName ) !== 'template'
+			)
+		);
 		$wrapper_class = '';
 		$wrapper_style = '';
 		$root          = $body;
-		$children      = array_values( array_filter( iterator_to_array( $body->childNodes ), static fn( $n ) => $n instanceof \DOMElement ) );
+		$children      = $shown( $body );
 		if ( count( $children ) === 1 && $children[0] instanceof \DOMElement && strtolower( $children[0]->tagName ) === 'div' ) {
 			$root          = $children[0];
 			$wrapper_class = trim( (string) $root->getAttribute( 'class' ) );
@@ -405,7 +418,7 @@ final class Source_Compiler {
 		 * landmarks of the same kind travel as one structure — both headers in
 		 * the part, each still showing only at its own widths.
 		 */
-		$nodes = array_values( array_filter( iterator_to_array( $root->childNodes ), static fn( $n ) => $n instanceof \DOMElement ) );
+		$nodes = $shown( $root );
 		// A plain <main> is only a landmark around the bands: its bands become
 		// structures of their own, so the page's sections are top-level blocks
 		// rather than one group (Design_Html::is_plain_main()).
