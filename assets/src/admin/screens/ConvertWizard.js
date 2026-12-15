@@ -2293,22 +2293,16 @@ function ImportAudit( { audit } ) {
 		);
 	}
 
+	// The findings themselves are open above the buttons (ImportSummary); not listed twice.
 	return (
 		<div className="dxui-audit dxui-audit--warn">
 			<p>
 				{ sprintf(
 					/* translators: %d: number of problems found. */
-					__( 'The import finished, but %d check(s) found a problem:', 'dx-ui' ),
+					_n( 'The import checks found %d problem; it is listed above.', 'The import checks found %d problems; they are listed above.', findings.length, 'dx-ui' ),
 					findings.length
 				) }
 			</p>
-			<ul>
-				{ findings.map( ( finding ) => (
-					<li key={ finding.check }>
-						<code>{ finding.check }</code> { finding.detail }
-					</li>
-				) ) }
-			</ul>
 			{ measured }
 			{ audit.note && <p className="dxui-audit-note">{ audit.note }</p> }
 		</div>

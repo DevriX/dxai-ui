@@ -1289,3 +1289,29 @@ export function summaryCounts( saved ) {
 		skipped: Array.isArray( s.pages_skipped ) ? s.pages_skipped.filter( ( p ) => p && p.reason !== 'home' ).length : 0,
 	};
 }
+
+/**
+ * What the import checks found wrong on the saved page (Import_Audit::page():
+ * an image with no source, a template part that is missing, source code as
+ * copy…). Notices are measurements, not findings, and are left out.
+ */
+export function auditFindings( saved ) {
+	const list = saved?.audit?.findings;
+	return Array.isArray( list ) ? list.filter( ( f ) => f && ( f.check || f.detail ) ) : [];
+}
+
+/**
+ * Whether the end of an import has something to look at. A finding of the
+ * import checks is one: the screen said "It is in WordPress" in green over a
+ * page whose header had lost its logo, with the finding in a closed Details.
+ *
+ * @param {Object} saved   The save response, merged with the crawl.
+ * @param {Object} context crawlStopped, report (chromeReport()), outcome (chromeOutcome()).
+ */
+export function summaryProblems( saved, { crawlStopped, report, outcome } = {} ) {
+	const r = report || {};
+	const o = outcome || {};
+	const part = ( p ) => Boolean( o[ p ] && ( o[ p ].refused || o[ p ].differs ) );
+	return summaryCounts( saved ).errors > 0 || auditFindings( saved ).length > 0 || Boolean( crawlStopped ) ||
+		Boolean( r.menusError ) || Boolean( r.widgetsError ) || part( 'header' ) || part( 'footer' );
+}

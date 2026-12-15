@@ -1,5 +1,5 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { CHROME_INSTALL, CHROME_KEEP, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts } from '../importFlow';
+import { CHROME_INSTALL, CHROME_KEEP, auditFindings, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
 import './import.css';
 
 /**
@@ -151,8 +151,9 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 	const created = Array.isArray( saved?.pages_created ) ? saved.pages_created : [];
 	const errors = Array.isArray( saved?.crawl_errors ) ? saved.crawl_errors : [];
 	const kept = Array.isArray( saved?.pages_skipped ) ? saved.pages_skipped.filter( ( p ) => p && p.reason && p.reason !== 'home' ) : [];
-	const problems = counts.errors > 0 || Boolean( crawlStopped ) || Boolean( report.menusError ) || Boolean( report.widgetsError ) ||
-		outcome.header.refused || outcome.footer.refused || outcome.header.differs || outcome.footer.differs;
+	// What the import checks found: shown open above the buttons, not in Details.
+	const findings = auditFindings( saved );
+	const problems = summaryProblems( saved, { crawlStopped, report, outcome } );
 
 	const menusUrl = report.menusUrl || links?.menus || ( report.menus && report.menus.length ? 'nav-menus.php' : '' );
 	const widgetsUrl = report.widgetsUrl || links?.widgets || ( report.widgets && report.widgets.length ? 'widgets.php' : '' );
@@ -271,6 +272,27 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 			) }
 
 			<ChromeRows report={ report } outcome={ outcome } menusUrl={ menusUrl } widgetsUrl={ widgetsUrl } />
+
+			{ findings.length > 0 && (
+				<div className="dxui-done__checks" role="note">
+					<p>
+						<strong>
+							{ sprintf(
+								/* translators: %d: number of problems the import checks found. */
+								_n( 'The import checks found %d problem on this page:', 'The import checks found %d problems on this page:', findings.length, 'dx-ui' ),
+								findings.length
+							) }
+						</strong>
+					</p>
+					<ul>
+						{ findings.map( ( finding, i ) => (
+							<li key={ ( finding.check || '' ) + i }>
+								{ finding.check && <code>{ finding.check }</code> } { finding.detail }
+							</li>
+						) ) }
+					</ul>
+				</div>
+			) }
 
 			{ created.length > 0 ? (
 				<p className="dxui-done__next" role="note">

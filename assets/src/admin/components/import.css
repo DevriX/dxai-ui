@@ -1053,6 +1053,33 @@
 	font-size: 13px;
 }
 
+/* What the import checks found: open, above the buttons (H12). */
+#dx-ui-app .dxui-done__checks {
+	max-width: 60ch;
+	margin: 16px auto 0;
+	padding: 10px 14px;
+	border-radius: 10px;
+	border: 1px solid rgba(255, 176, 58, 0.3);
+	background: rgba(255, 176, 58, 0.08);
+	color: var(--dxui-text);
+	font-size: 13px;
+	text-align: left;
+}
+
+#dx-ui-app .dxui-done__checks p {
+	margin: 0 0 6px;
+}
+
+#dx-ui-app .dxui-done__checks ul {
+	margin: 0;
+	padding-left: 18px;
+	list-style: disc;
+}
+
+#dx-ui-app .dxui-done__checks li + li {
+	margin-top: 4px;
+}
+
 #dx-ui-app .dxui-done__actions {
 	justify-content: center;
 }
