@@ -31,6 +31,9 @@ final class Motion_Runtime {
 	/** Stored scripts per admin page load (maybe_refresh_stored()). */
 	private const REFRESH_BATCH = 25;
 
+	/** Seconds before a pass that could not write every script starts over (maybe_refresh_stored()). */
+	private const RETRY_AFTER = 3600;
+
 	/**
 	 * The runtime as a page's script carries it: marked, so a stored copy can
 	 * be brought up to date without a re-import (refresh()).
@@ -112,25 +115,54 @@ final class Motion_Runtime {
 		}
 	}
 
-	/** One batch of the refresh, when this runtime version has not been through every stored script yet. */
+	/**
+	 * One batch of the refresh, when this runtime version has not been
+	 * through every stored script yet, or has been but could not write them
+	 * all and its hour of waiting is over.
+	 */
 	public static function maybe_refresh_stored(): void {
 		if ( wp_doing_ajax() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$state = get_option( self::REFRESH_OPTION );
-		if ( is_array( $state ) && ( $state['version'] ?? '' ) === self::version() && ! empty( $state['done'] ) ) {
+		$same  = is_array( $state ) && ( $state['version'] ?? '' ) === self::version();
+		if ( $same && ( ! empty( $state['done'] ) || (int) ( $state['retry_at'] ?? 0 ) > time() ) ) {
 			return;
 		}
-		$after = is_array( $state ) && ( $state['version'] ?? '' ) === self::version() ? (string) ( $state['after'] ?? '' ) : '';
-		$batch = self::refresh_stored( self::REFRESH_BATCH, $after );
-		update_option(
-			self::REFRESH_OPTION,
-			array(
-				'version' => self::version(),
-				'after'   => $batch['last'],
-				'done'    => $batch['done'],
-			),
-			false
+		$after  = $same ? (string) ( $state['after'] ?? '' ) : '';
+		$failed = $after !== '' ? (int) ( $state['failed'] ?? 0 ) : 0;
+		$batch  = self::refresh_stored( self::REFRESH_BATCH, $after );
+		update_option( self::REFRESH_OPTION, self::pass_state( $batch['done'], $batch['last'], $failed + $batch['failed'] ), false );
+	}
+
+	/**
+	 * The refresh's progress, as REFRESH_OPTION keeps it.
+	 *
+	 * A pass is done only when every script it looked at holds the current
+	 * runtime. One the site cannot write — a file the web server does not own,
+	 * written by WP-CLI as another user — used to end the pass as done all the
+	 * same, so the page kept its old runtime, and the fixes in the new one,
+	 * for good. Such a pass starts over after RETRY_AFTER, and its count of
+	 * scripts not written is kept.
+	 *
+	 * @return array{version:string, after:string, done:bool, failed:int, retry_at?:int}
+	 */
+	private static function pass_state( bool $through, string $last, int $failed ): array {
+		if ( $through && $failed > 0 ) {
+			return array(
+				'version'  => self::version(),
+				'after'    => '',
+				'done'     => false,
+				'failed'   => $failed,
+				'retry_at' => time() + self::RETRY_AFTER,
+			);
+		}
+
+		return array(
+			'version' => self::version(),
+			'after'   => $last,
+			'done'    => $through,
+			'failed'  => $failed,
 		);
 	}
 
@@ -149,16 +181,12 @@ final class Motion_Runtime {
 				$total[ $key ] += $batch[ $key ];
 			}
 		} while ( ! $batch['done'] );
-		update_option(
-			self::REFRESH_OPTION,
-			array(
-				'version' => self::version(),
-				'after'   => '',
-				'done'    => true,
-			),
-			false
-		);
-		\WP_CLI::success( sprintf( 'runtime %s: %d script(s) looked at, %d refreshed, %d could not be written.', self::version(), $total['looked'], $total['refreshed'], $total['failed'] ) );
+		update_option( self::REFRESH_OPTION, self::pass_state( true, '', $total['failed'] ), false );
+		$summary = sprintf( 'runtime %s: %d script(s) looked at, %d refreshed, %d could not be read or written.', self::version(), $total['looked'], $total['refreshed'], $total['failed'] );
+		if ( $total['failed'] > 0 ) {
+			\WP_CLI::error( $summary . ' Check that the user running this can write the files in uploads/dx-ui; the admin tries them again in an hour.' );
+		}
+		\WP_CLI::success( $summary );
 	}
 
 	/**
@@ -166,7 +194,7 @@ final class Motion_Runtime {
 	 * name sorts after $after. A script is rewritten only when refresh()
 	 * changes it; the page enqueues it versioned by the file's mtime
 	 * (Upload_Paths::version()), so visitors get the new copy on their next
-	 * load.
+	 * load. A script that cannot be read, or rewritten, counts as failed.
 	 *
 	 * @param string $dir Where the scripts are; the uploads' dx-ui folder when ''.
 	 * @return array{looked:int, refreshed:int, failed:int, last:string, done:bool}
@@ -203,8 +231,10 @@ final class Motion_Runtime {
 			++$out['looked'];
 			$out['last'] = $name;
 			$path        = trailingslashit( $dir ) . $name;
-			$js          = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			// A script that cannot be read may hold an old runtime: it counts as not written.
+			$js = is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 			if ( ! is_string( $js ) ) {
+				++$out['failed'];
 				continue;
 			}
 			$fresh = self::refresh( $js );
@@ -213,7 +243,7 @@ final class Motion_Runtime {
 			}
 			// As Tailwind_Purger::persist_js() writes it.
 			$fresh = preg_replace( '#</script#i', '<\\/script', $fresh ) ?? $fresh;
-			if ( false === file_put_contents( $path, $fresh ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			if ( ! is_writable( $path ) || false === file_put_contents( $path, $fresh ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 				++$out['failed'];
 				continue;
 			}
