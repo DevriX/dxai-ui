@@ -7701,6 +7701,26 @@ final class Jsx_Compiler {
 				$name = 'for';
 			}
 			/*
+			 * A name is written as it is, so only a name that is one: a key
+			 * spread onto the element (`{...extra}`) can hold anything, and
+			 * `"x onmouseover=alert(1) y"` became three attributes, one of them
+			 * a script; `'"><img src=x onerror=…>'` closed the tag. Such a key
+			 * is left out and said.
+			 */
+			if ( 1 !== preg_match( '/^[A-Za-z_:][A-Za-z0-9_:.\-]*$/', (string) $name ) ) {
+				$this->note_unevaluated( 'attribute-name', (string) $name );
+				continue;
+			}
+			/*
+			 * An event handler is React's, never markup: React attaches a
+			 * function and writes no `on…` attribute, and refuses a string.
+			 * A function is dropped below; a string — `onError="…"`, or one
+			 * spread onto the element — was written as an inline script.
+			 */
+			if ( 1 === preg_match( '/^on[a-z]+$/', $lname ) ) {
+				continue;
+			}
+			/*
 			 * React stringifies booleans on aria-* and data-*:
 			 * `aria-selected={false}` renders `aria-selected="false"`, and only
 			 * null/undefined drop the attribute. ICP's method dots lost their
