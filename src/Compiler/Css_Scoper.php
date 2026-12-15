@@ -187,6 +187,66 @@ final class Css_Scoper {
 	}
 
 	/**
+	 * A selector inside `:where()`, its pseudo-element after it.
+	 *
+	 * `:where()` takes no pseudo-element: a browser reads `:where(.btn::before)`
+	 * (or the old `:after`) as an empty `:where()`, which matches nothing. A
+	 * flattened layer's `.btn::before` lost the component's arrow, underline or
+	 * overlay (Design_Css), and preflight's reset never reached a
+	 * pseudo-element (Tailwind\Preflight). Nothing
+	 * before the pseudo-element, or a combinator (`::selection`, `.a ::before`),
+	 * stands for any element, as it does in the selector as written.
+	 */
+	public static function where( string $selector ): string {
+		$at = self::pseudo_element_at( $selector );
+		if ( $at === -1 ) {
+			return ':where(' . $selector . ')';
+		}
+		$base = substr( $selector, 0, $at );
+		if ( trim( $base ) === '' || preg_match( '/[\s>+~]$/', $base ) === 1 ) {
+			$base .= '*';
+		}
+
+		return ':where(' . trim( $base ) . ')' . substr( $selector, $at );
+	}
+
+	/** Where a selector's pseudo-element starts (`::x`, or `:before` and its three old siblings), outside brackets and strings; -1 when it has none. */
+	private static function pseudo_element_at( string $selector ): int {
+		$depth  = 0;
+		$quote  = '';
+		$length = strlen( $selector );
+		for ( $i = 0; $i < $length; $i++ ) {
+			$c = $selector[ $i ];
+			if ( $quote !== '' ) {
+				if ( $c === '\\' ) {
+					++$i;
+				} elseif ( $c === $quote ) {
+					$quote = '';
+				}
+				continue;
+			}
+			if ( $c === '\\' ) {
+				++$i;
+			} elseif ( $c === '"' || $c === "'" ) {
+				$quote = $c;
+			} elseif ( $c === '(' || $c === '[' ) {
+				++$depth;
+			} elseif ( $c === ')' || $c === ']' ) {
+				$depth = max( 0, $depth - 1 );
+			} elseif ( $c === ':' && $depth === 0 ) {
+				if ( ( $selector[ $i + 1 ] ?? '' ) === ':' ) {
+					return $i;
+				}
+				if ( preg_match( '/\G:(?:before|after|first-line|first-letter)(?![\w-])/i', $selector, $m, 0, $i ) === 1 ) {
+					return $i;
+				}
+			}
+		}
+
+		return -1;
+	}
+
+	/**
 	 * A selector list split at its own commas only — not those inside
 	 * `:is()`, `:where()`, `:not()`, `:has()`, an attribute selector, a
 	 * quoted value or a comment. A comment is skipped whole, so the

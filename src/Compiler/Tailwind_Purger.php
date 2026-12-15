@@ -189,8 +189,10 @@ final class Tailwind_Purger {
 
 		$engine = new Tailwind\Engine( $theme );
 
+		// The last declaration of a block needs no ";" — `.btn { @apply px-4 py-2 }`
+		// is valid Tailwind, and was left in the sheet for a browser to drop.
 		return (string) preg_replace_callback(
-			'/@apply\s+([^;{}]+);/',
+			'/@apply\s+([^;{}]+?)\s*(?:;|(?=\}))/',
 			static function ( array $matches ) use ( $engine ): string {
 				$declarations = array();
 				$skipped      = array();

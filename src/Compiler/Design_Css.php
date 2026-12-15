@@ -189,7 +189,7 @@ final class Design_Css {
 				if ( $selector === '' ) {
 					continue;
 				}
-				$parts[] = self::keeps_weight( $selector ) ? $selector : ':where(' . $selector . ')';
+				$parts[] = self::keeps_weight( $selector ) ? $selector : Css_Scoper::where( $selector );
 			}
 			$out .= implode( ',', $parts ) . '{' . $body . "}\n";
 		}
