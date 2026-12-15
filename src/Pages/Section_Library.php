@@ -232,9 +232,10 @@ final class Section_Library {
 	}
 
 	/**
-	 * Whether the blocks chrome_blocks() found for the header include a header: not only the skip link, the markup islands and the box that
-	 * holds the place of a fixed header, which travel with one. A design whose header is a template part keeps those in its pages (the skip
-	 * link is not inside its <header>), and a page that has only those has no header yet.
+	 * Whether the blocks chrome_blocks() found for the header include a header: not only the skip link, the markup islands, the box that
+	 * holds the place of a fixed header and the boxes fixed over the page away from its top (is_overlay()), which travel with one. A design
+	 * whose header is a template part keeps those in its pages (the skip link is not inside its <header>), and a page that has only those
+	 * has no header yet.
 	 *
 	 * @param array<int, array<string, mixed>> $blocks The blocks chrome_blocks() was given.
 	 * @param array<int, int>                  $run    Its header indexes.
@@ -242,12 +243,55 @@ final class Section_Library {
 	public static function holds_header( array $blocks, array $run ): bool {
 		foreach ( $run as $i ) {
 			$b = $blocks[ $i ] ?? null;
-			if ( is_array( $b ) && ! self::is_skip_link( $b ) && ! self::is_island( $b ) && ! self::is_header_spacer( $b ) ) {
+			if ( is_array( $b ) && ! self::is_skip_link( $b ) && ! self::is_island( $b ) && ! self::is_header_spacer( $b ) && ! self::is_overlay( $b ) ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * A box fixed over the page and held to the bottom of the screen: a call bar at the bottom (shown on phones), or a phone menu — a
+	 * drawer that runs from the top of the screen to the bottom, the shade behind it (`inset:0`). It is fixed, as a header bar is, and
+	 * chrome_blocks() keeps it with the blocks that open a page, but it is not the header: a design that opens with one and keeps its header
+	 * as a template part had no header on its pages (a call bar written before the header, or the phone menu). A bar held to the top only
+	 * is a header bar, and so is anything with the site's menu or a page heading in it (a header down the side of the page has both
+	 * edges and its menu).
+	 *
+	 * @param array<string, mixed> $b
+	 */
+	private static function is_overlay( array $b ): bool {
+		if ( ! in_array( (string) ( $b['blockName'] ?? '' ), array( 'core/group', 'dx-ui/box' ), true ) || in_array( strtolower( (string) ( $b['attrs']['tagName'] ?? '' ) ), array( 'header', 'nav' ), true ) ) {
+			return false;
+		}
+		$position = '';
+		$bottom   = false;
+		foreach ( \DX_UI\Compiler\Utility_Classes::declarations( Block_Tree::css_of( $b ) ) as $d ) {
+			$value = trim( (string) $d['value'] );
+			// The edge a box is held to: the bottom one of `inset` (1 to 4 values) and of `inset-block` (1 or 2), as the last of them says.
+			$sides = preg_split( '/\s+(?![^(]*\))/', $value, -1, PREG_SPLIT_NO_EMPTY ) ?: array();
+			switch ( $d['prop'] ) {
+				case 'position':
+					$position = $value;
+					break;
+				case 'bottom':
+					$bottom = $value !== 'auto';
+					break;
+				case 'inset':
+					$bottom = ( $sides[ count( $sides ) >= 3 ? 2 : 0 ] ?? 'auto' ) !== 'auto';
+					break;
+				case 'inset-block':
+				case 'inset-block-end':
+					$bottom = ( $sides[ count( $sides ) - 1 ] ?? 'auto' ) !== 'auto';
+					break;
+			}
+		}
+		if ( $position !== 'fixed' || ! $bottom ) {
+			return false;
+		}
+
+		return ! preg_match( '#<h[12]\b|<nav\b|<!-- wp:navigation\b|<!-- wp:dx-ui/site-header\b#i', serialize_block( $b ) );
 	}
 
 	/**
