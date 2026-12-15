@@ -353,10 +353,22 @@ final class Dc_Renderer {
 		$template = preg_replace( '/<helmet\b[^>]*>[\s\S]*?<\/helmet>/i', '', $template ) ?? $template;
 		$template = preg_replace( '/<!--\s*BUILD-MARKER\s*-->/', '', $template ) ?? $template;
 		// `<x-import …/>` self-closing custom elements would swallow siblings.
-		$template = preg_replace( '/<(x-import|dc-import)(\s[^>]*?)\/>/i', '<$1$2></$1>', $template ) ?? $template;
+		$template = preg_replace( '/<(x-import|dc-import)(' . self::ATTRS . ')\/>/i', '<$1$2></$1>', $template ) ?? $template;
 
 		return $template;
 	}
+
+	/** A tag's attributes, quoted values and all: a `>` in a value does not end the tag. */
+	private const ATTRS = '(?:[^>"\']|"[^"]*"|\'[^\']*\')*';
+
+	/**
+	 * How the runtime marks an attribute name it has to keep in camelCase. The browser has lowercased the names of a page it
+	 * opens by then, as the parser here does — `inkColor` reaches the part as `inkcolor` — so only a name written this way is one.
+	 */
+	private const CAMEL_ATTR = 'sc-camel-';
+
+	/** What of an import's `style` the runtime keeps, on the element it draws the part in: where the part stands, and its size. */
+	private const HOST_STYLE = array( 'position', 'left', 'right', 'top', 'bottom', 'inset', 'width', 'height', 'z-index', 'transform' );
 
 	/**
 	 * @param array<int, array<string, mixed>> $loop  Loop variables per variant: [variant][name] => value.
@@ -396,7 +408,7 @@ final class Dc_Renderer {
 				return '';
 			case 'x-import':
 			case 'dc-import':
-				return $this->render_import( $node, $tag );
+				return $this->render_import( $node, $tag, $loop, $primary, $gate );
 		}
 
 		return $this->render_element( $node, $tag, $loop, $primary, $gate );
@@ -406,19 +418,61 @@ final class Dc_Renderer {
 	 * An imported part, drawn where the import stands: its own template under its own logic (a part's state is its own), its
 	 * classes added to the page's, and the page-level states it declares (click outside, scroll) carried to the page's root.
 	 *
+	 * The part gets what the import gives it, as the runtime does: its attributes as props, worked out against the page — a
+	 * divider placed three times, each with its own colours — and its `style`'s place and size on the element it is drawn in.
+	 * What the import gives that differs on a phone is drawn twice, each copy on its own side of the breakpoint; what changes
+	 * with any other state is drawn as it first shows, and reported.
+	 *
 	 * The page's first and last imports are its header and its footer — that is how a Claude Design site shares them — so
 	 * the part is drawn as that landmark, and the import makes the site's header and footer like a page that writes its own.
 	 * An import of a part the export does not hold is not drawn, and is reported, as before.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 * @param array<string, mixed>             $gate
 	 */
-	private function render_import( \DOMElement $node, string $tag ): string {
+	private function render_import( \DOMElement $node, string $tag, array $loop, int $primary, array $gate ): string {
 		$name = trim( (string) $node->getAttribute( 'name' ) );
+		if ( $name === '' ) {
+			$name = trim( (string) $node->getAttribute( 'component' ) );
+		}
 		$part = $this->components[ $name ] ?? null;
 		if ( ! is_array( $part ) || in_array( $name, $this->importing, true ) || count( $this->importing ) >= 8 ) {
 			$this->notes[] = 'unsupported <' . $tag . '>';
 
 			return '';
 		}
-		$sub = ( new self( new Dc_Script( (string) ( $part['script'] ?? '' ), is_array( $part['props'] ?? null ) ? $part['props'] : array() ) ) )
+
+		$given = $this->import_props( $node, $tag, $loop );
+		$sides = array( 0 => array(), 1 => array() );
+		foreach ( $given as $i => $props ) {
+			if ( ! isset( $gate['mobile'] ) || $this->variants[ $i ]['mobile'] === $gate['mobile'] ) {
+				$sides[ $this->variants[ $i ]['mobile'] ? 1 : 0 ][ $i ] = (string) wp_json_encode( self::fingerprint( $props ) );
+			}
+		}
+		$all = array_unique( array_merge( $sides[0], $sides[1] ) );
+		if ( count( $all ) > 1 && ! isset( $gate['mobile'] ) && count( array_unique( $sides[0] ) ) === 1 && count( array_unique( $sides[1] ) ) === 1 ) {
+			$html = $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[0] ) ], 'dxui-dc-desktop' )
+				. $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[1] ) ], 'dxui-dc-mobile' );
+		} else {
+			if ( count( $all ) > 1 ) {
+				$this->notes[] = '<' . $tag . ' name="' . $name . '"> props that change with state are drawn as they first show';
+			}
+			$html = $this->draw_part( $name, $part, $given[ $primary ], '' );
+		}
+
+		return self::as_landmark( $html, self::landmark_of( $node ) );
+	}
+
+	/**
+	 * One drawing of a part, with these props, in the element the runtime draws it in when it has to stand somewhere or show
+	 * on one side of the breakpoint only.
+	 *
+	 * @param array{template?: string, script?: string, props?: mixed} $part
+	 * @param array{props: array<string, mixed>, style: string}       $given
+	 */
+	private function draw_part( string $name, array $part, array $given, string $side ): string {
+		$script = new Dc_Script( (string) ( $part['script'] ?? '' ), is_array( $part['props'] ?? null ) ? $part['props'] : array() );
+		$sub    = ( new self( $script->with_props( $given['props'] ) ) )
 			->with_components( $this->components, array_merge( $this->importing, array( $name ) ) )
 			->continue_from( $this->seq );
 		$out       = $sub->render( (string) ( $part['template'] ?? '' ) );
@@ -438,8 +492,69 @@ final class Dc_Renderer {
 				$this->scroll[ substr( $pair, 0, $at ) ] = (int) substr( $pair, $at + 1 );
 			}
 		}
+		if ( $given['style'] === '' && $side === '' ) {
+			return $out['html'];
+		}
 
-		return self::as_landmark( $out['html'], self::landmark_of( $node ) );
+		return '<div' . ( $side !== '' ? ' class="' . $side . '"' : '' ) . ( $given['style'] !== '' ? ' style="' . esc_attr( $given['style'] ) . '"' : '' ) . '>' . $out['html'] . '</div>';
+	}
+
+	/**
+	 * What an import gives its part under every variant, as the runtime reads it: every attribute but the part's name, its
+	 * `style` and the editor's hints, as a prop — its lowercased name, kebab case to camelCase, `{{ }}` worked out against the
+	 * page — the props of a `dc-props` object spread among them, and of `style` the place and size only. An `<x-import>` keeps
+	 * `aria-` and `data-` names as they are.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 * @return array<int, array{props: array<string, mixed>, style: string}>
+	 */
+	private function import_props( \DOMElement $node, string $tag, array $loop ): array {
+		$out = array();
+		foreach ( array_keys( $this->vals ) as $i ) {
+			$out[ $i ] = array( 'props' => array(), 'style' => '' );
+		}
+		foreach ( iterator_to_array( $node->attributes ) as $attr ) {
+			$key = strtolower( $attr->name );
+			if ( in_array( $key, array( 'name', 'component', 'sc-name', 'data-dc-tpl', 'hint-size' ), true ) || str_starts_with( $key, 'style-' ) ) {
+				continue;
+			}
+			$raw    = (string) $attr->value;
+			$values = str_contains( $raw, '{{' ) ? $this->attribute_values( $raw, $loop ) : array_fill_keys( array_keys( $out ), $raw );
+			if ( $key === 'style' ) {
+				foreach ( $values as $i => $v ) {
+					$css               = is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' );
+					$keep              = array_intersect_key( self::declarations( $css ), array_flip( self::HOST_STYLE ) );
+					$out[ $i ]['style'] = self::join_declarations( $keep );
+				}
+				continue;
+			}
+			if ( str_starts_with( $key, self::CAMEL_ATTR ) ) {
+				$key = substr( $key, strlen( self::CAMEL_ATTR ) );
+			}
+			if ( ! ( $tag === 'x-import' && ( str_starts_with( $key, 'aria-' ) || str_starts_with( $key, 'data-' ) ) ) ) {
+				$key = (string) preg_replace_callback( '/-([a-z])/', static fn( array $m ): string => strtoupper( $m[1] ), $key );
+			}
+			foreach ( $values as $i => $v ) {
+				if ( $key === 'dcProps' ) {
+					if ( is_array( $v ) ) {
+						$out[ $i ]['props'] = array_merge( $out[ $i ]['props'], $v );
+					}
+					continue;
+				}
+				$out[ $i ]['props'][ $key ] = $v;
+			}
+		}
+
+		return $out;
+	}
+
+	/** A value to compare props by: a function, an element or any other object by its kind, as it cannot be compared further. */
+	private static function fingerprint( mixed $value ): mixed {
+		if ( is_array( $value ) ) {
+			return array_map( array( self::class, 'fingerprint' ), $value );
+		}
+
+		return is_object( $value ) ? get_class( $value ) : $value;
 	}
 
 	/**
@@ -1144,7 +1259,8 @@ final class Dc_Renderer {
 	private function project_style( array $values, int $primary, int $id, array $gate, array &$classes, array &$data ): string {
 		$decls = array();
 		foreach ( $values as $i => $v ) {
-			$decls[ $i ] = self::declarations( Dc_Js::to_string( $v ?? '' ) );
+			// `style="{{ svgStyle }}"` with an object, as React takes it.
+			$decls[ $i ] = self::declarations( is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' ) );
 		}
 		$base = $decls[ $primary ];
 		$pm   = $this->variants[ $primary ]['mobile'];

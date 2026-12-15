@@ -56,6 +56,7 @@
 		{ "file": "verify-css-strings.php", "group": "ci" },
 		{ "file": "verify-runtime-refresh.php", "group": "ci" },
 		{ "file": "verify-preset-fallbacks.php", "group": "ci" },
+		{ "file": "verify-dc-import-props.php", "group": "ci" },
 		{ "file": "verify-old-site-links.php", "group": "ci" },
 		{ "file": "verify-libraries.php", "group": "ci" },
 		{ "file": "verify-lovable-zip.php", "group": "ci", "note": "the archive half runs only where GTM Strategy Hub.zip is (DXUI_DESIGN_ZIPS); the rest always" },

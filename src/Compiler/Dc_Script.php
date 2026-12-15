@@ -40,6 +40,9 @@ final class Dc_Script {
 	/** @var array<string, mixed>|null */
 	private ?array $initial_state = null;
 
+	/** @var array<string, mixed>|null What an import gave the part, in place of `data-props`' defaults: see with_props(). */
+	private ?array $props = null;
+
 	/**
 	 * What the script declares before its component, by name: Claude Design writes every picture's address through
 	 * `const R=(id,p)=>(window.__resources&&window.__resources[id])||p` there (Taylored Restoration), and the component's fields
@@ -97,7 +100,7 @@ final class Dc_Script {
 		if ( $this->initial_state === null ) {
 			$state = array();
 			if ( isset( $this->fields['state'] ) ) {
-				$inst  = $this->instance( array(), $this->props_defaults() );
+				$inst  = $this->instance( array(), $this->props() );
 				$value = $this->js->evaluate( $this->fields['state'], array(), $inst );
 				$state = is_array( $value ) ? $value : array();
 			}
@@ -105,6 +108,24 @@ final class Dc_Script {
 		}
 
 		return $this->initial_state;
+	}
+
+	/**
+	 * The props of a part drawn by `<dc-import>`: its attributes, and only them. The runtime gives `data-props`' defaults to
+	 * the page it opens, never to a part a page imports, so a part reads what the import wrote, or nothing.
+	 *
+	 * @param array<string, mixed> $props
+	 */
+	public function with_props( array $props ): self {
+		$this->props         = $props;
+		$this->initial_state = null;
+
+		return $this;
+	}
+
+	/** @return array<string, mixed> */
+	private function props(): array {
+		return $this->props ?? $this->props_defaults();
 	}
 
 	/**
@@ -158,7 +179,7 @@ final class Dc_Script {
 	 * @return array<string, mixed>
 	 */
 	public function render_vals( array $state, ?array $props = null ): array {
-		$props = $props ?? $this->props_defaults();
+		$props = $props ?? $this->props();
 		$inst  = $this->instance( $state, $props );
 		$vals  = array();
 		if ( isset( $inst->methods['renderVals'] ) ) {
