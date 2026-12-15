@@ -524,7 +524,7 @@ final class Document_Builder {
 		if ( $nav === array() && $own !== null ) {
 			$tree = is_array( $own['menu_tree'] ?? null ) ? $own['menu_tree'] : array();
 			if ( $tree === array() && $html !== '' ) {
-				$tree = Menu_Tree::from_html( $html );
+				$tree = Menu_Tree::from_html( $html, $area );
 			}
 			$nav  = self::nav_items( $tree );
 			$from = $nav === array() ? '' : 'compiled';

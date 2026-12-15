@@ -1306,7 +1306,7 @@ final class Source_Compiler {
 			return array();
 		}
 
-		return Menu_Tree::flatten( Menu_Tree::from_html( $html ) );
+		return Menu_Tree::flatten( Menu_Tree::from_html( $html, $type ) );
 	}
 
 	/**
@@ -1319,7 +1319,7 @@ final class Source_Compiler {
 			return array();
 		}
 
-		return Menu_Tree::from_html( $html );
+		return Menu_Tree::from_html( $html, $type );
 	}
 
 	/**

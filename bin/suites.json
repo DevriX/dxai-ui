@@ -48,6 +48,7 @@
 		{ "file": "verify-interactivity.php", "group": "ci" },
 		{ "file": "verify-islands.php", "group": "ci" },
 		{ "file": "verify-jsx-quotes.php", "group": "ci" },
+		{ "file": "verify-menu-button-dropdown.php", "group": "ci" },
 		{ "file": "verify-libraries.php", "group": "ci" },
 		{ "file": "verify-lovable-zip.php", "group": "ci", "note": "the archive half runs only where GTM Strategy Hub.zip is (DXUI_DESIGN_ZIPS); the rest always" },
 		{ "file": "verify-menu-pages.php", "group": "ci" },
