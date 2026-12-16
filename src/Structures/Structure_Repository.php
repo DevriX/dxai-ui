@@ -18,6 +18,7 @@ use DX_UI\Compiler\Rewrite_Policy;
 use DX_UI\Compiler\Tailwind_Purger;
 use DX_UI\Connectors\Site_Origin;
 use DX_UI\Content\Content_Types;
+use DX_UI\Pages\Section_Library;
 use DX_UI\Patterns\Pattern_Repository;
 use DX_UI\Theme\Blank_Template;
 use DX_UI\Verification\Design_Coverage;
@@ -322,8 +323,10 @@ final class Structure_Repository {
 		 */
 		list( , $pattern_context ) = $this->page_identity( (string) ( $result['slug'] ?? '/' ), $title );
 		$pattern_slots             = array();
+		// The skip link and the box under a fixed header are the page's, not sections: no pattern of them (Section_Library::opening_pieces()).
+		$opening = Section_Library::opening_pieces( $structures );
 
-		foreach ( $structures as $structure ) {
+		foreach ( $structures as $index => $structure ) {
 			$type   = (string) ( $structure['type'] ?? 'section' );
 			$markup = (string) ( $structure['gutenberg_markup'] ?? '' );
 			$valid  = $mapper->validate( $markup );
@@ -336,8 +339,13 @@ final class Structure_Repository {
 				$source_chunks[] = $src;
 			}
 			$markup = $this->scrub_artifacts( $markup );
+			// Counted all the same, so every section after one keeps the identity (and the pattern) an earlier import gave it.
 			$pattern_slots[ $type ] = ( $pattern_slots[ $type ] ?? 0 ) + 1;
 			$pattern_key            = Pattern_Repository::key( $pattern_context, $type, $pattern_slots[ $type ] );
+			if ( isset( $opening[ $index ] ) ) {
+				$body_parts[] = $markup;
+				continue;
+			}
 
 			if ( 'header' === $type ) {
 				$header_markup = $markup;

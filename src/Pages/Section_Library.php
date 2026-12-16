@@ -322,6 +322,53 @@ final class Section_Library {
 	}
 
 	/**
+	 * Which of a compiled design's pieces only open the page: the pieces at its top, before any content, that hold nothing but what
+	 * split_lead() takes (the skip link, the box that holds a fixed header's place, markup that shows nothing). The header and its
+	 * navigation may come before or between them. They are part of the page, not sections of their own: the save keeps them in its
+	 * content and makes no pattern of them, and the import screen does not count them as pieces.
+	 *
+	 * @param array<int|string, mixed> $structures The pieces in page order, each with its `type` and `gutenberg_markup`.
+	 * @return array<int|string, true> The keys of the pieces that open the page.
+	 */
+	public static function opening_pieces( array $structures ): array {
+		$out = array();
+		foreach ( $structures as $key => $structure ) {
+			if ( ! is_array( $structure ) ) {
+				continue;
+			}
+			$type = (string) ( $structure['type'] ?? 'section' );
+			if ( in_array( $type, array( 'header', 'navigation' ), true ) ) {
+				continue;
+			}
+			$markup = trim( (string) ( $structure['gutenberg_markup'] ?? '' ) );
+			if ( $type === 'footer' || $markup === '' ) {
+				break;
+			}
+			$opens = false;
+			foreach ( parse_blocks( $markup ) as $b ) {
+				if ( empty( $b['blockName'] ) ) {
+					// Text outside a block is content.
+					if ( trim( (string) $b['innerHTML'] ) !== '' ) {
+						$opens = false;
+						break;
+					}
+					continue;
+				}
+				$opens = self::is_skip_link( $b ) || self::is_island( $b ) || self::is_header_spacer( $b );
+				if ( ! $opens ) {
+					break;
+				}
+			}
+			if ( ! $opens ) {
+				break;
+			}
+			$out[ $key ] = true;
+		}
+
+		return $out;
+	}
+
+	/**
 	 * The opening blocks of a page (what split_lead() takes) by kind, each as serialized, in their order: `skip` (the skip link), `spacer`
 	 * (the box that holds the place of a fixed header) and `other` (markup islands).
 	 *

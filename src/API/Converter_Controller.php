@@ -30,6 +30,7 @@ use DX_UI\Engines\Engine_Factory;
 use DX_UI\Media\Asset_Harvester;
 use DX_UI\Media\Harvest_Paused;
 use DX_UI\Media\Pending_Sizes;
+use DX_UI\Pages\Section_Library;
 use DX_UI\Patterns\Pattern_Repository;
 use DX_UI\Settings\Options;
 use DX_UI\Structures\Crawl_Job;
@@ -1270,6 +1271,13 @@ final class Converter_Controller extends \WP_REST_Controller {
 						(string) $unresolved[0]
 					)
 				);
+			}
+		}
+		// The skip link and the box under a fixed header open the page: the screen lists them with no piece of their own, and the save
+		// makes no pattern of them (Section_Library::opening_pieces()). Only the page's first pieces can be them, not a later chunk's.
+		if ( (int) ( $result['chunk']['index'] ?? 0 ) === 0 && is_array( $result['structures'] ?? null ) ) {
+			foreach ( array_keys( Section_Library::opening_pieces( $result['structures'] ) ) as $key ) {
+				$result['structures'][ $key ]['opens_page'] = true;
 			}
 		}
 		$logs[] = Logger::entry(

@@ -119,6 +119,12 @@ const ROUND_STUCK_MS = 150 * 1000;
 /* Status reads that may fail in a row before the screen gives up asking. */
 const SAVE_STATUS_MISSES = 5;
 
+/*
+ * A piece of the design that is a section of its own. The skip link and the box under a fixed header only open the page
+ * (Section_Library::opening_pieces() marks them `opens_page`): they stay in the page, with no piece, count or pattern of their own.
+ */
+const isPiece = ( item ) => ! item?.opens_page;
+
 function mergeGeneration( acc, part ) {
 	if ( ! part ) {
 		return acc;
@@ -822,8 +828,8 @@ export default function ConvertWizard() {
 					id: 'compile',
 					detail: sprintf(
 						/* translators: %d: number of sections */
-						_n( '%d section compiled', '%d sections compiled', next.length, 'dx-ui' ),
-						next.length
+						_n( '%d section compiled', '%d sections compiled', next.filter( isPiece ).length, 'dx-ui' ),
+						next.filter( isPiece ).length
 					) + ( typeof score === 'number' ? ' · ' + sprintf(
 						/* translators: %d: fidelity score out of 100 */
 						__( 'fidelity %d/100', 'dx-ui' ),
@@ -883,7 +889,7 @@ export default function ConvertWizard() {
 		}
 		const token = runToken.current;
 		const crawlOn = crawlWanted;
-		const included = structures.filter( ( item ) => item.included !== false ).length;
+		const included = structures.filter( ( item ) => isPiece( item ) && item.included !== false ).length;
 		// What this save is asked to do with the header and footer.
 		const asked = chromeChosen;
 		chromeAskedRef.current = asked;
@@ -903,7 +909,7 @@ export default function ConvertWizard() {
 					/* translators: 1: pieces included, 2: pieces in the design */
 					__( '%1$d of %2$d pieces included', 'dx-ui' ),
 					included,
-					structures.length
+					structures.filter( isPiece ).length
 				),
 			} );
 		}
@@ -1723,7 +1729,7 @@ export default function ConvertWizard() {
 				: ( path ? PATHS.find( ( item ) => item.id === path )?.title || path : __( 'Not selected', 'dx-ui' ) ),
 		},
 		{ label: __( 'Scope', 'dx-ui' ), value: scope === 'site' ? __( 'Whole site', 'dx-ui' ) : __( 'One page', 'dx-ui' ) },
-		{ label: __( 'Pieces', 'dx-ui' ), value: structures.length || 0 },
+		{ label: __( 'Pieces', 'dx-ui' ), value: structures.filter( isPiece ).length },
 		{ label: __( 'Assets', 'dx-ui' ), value: harvest ? ( harvest.summary?.images || 0 ) + ( harvest.summary?.videos || 0 ) + ( harvest.summary?.fonts || 0 ) : 0 },
 	];
 	function improveStructure( index ) {
@@ -2094,7 +2100,7 @@ export default function ConvertWizard() {
 								? sprintf( /* translators: %s: theme name */ __( '%s draws the site’s own header and footer, so they stay; the design’s can be put in Menus and Widgets under “Change something”.', 'dx-ui' ), facts.themeName || __( 'Your theme', 'dx-ui' ) )
 								: '' ) }
 						front={ front }
-						sections={ structures.length }
+						sections={ structures.filter( isPiece ).length }
 						busy={ busy }
 						onBuild={ quickBuild }
 						onChange={ () => setFullView( true ) }
@@ -2133,7 +2139,7 @@ export default function ConvertWizard() {
 							/>
 						</div>
 						<ul className="dxui-pieces">
-							{ structures.map( ( item, index ) => (
+							{ structures.map( ( item, index ) => isPiece( item ) && (
 								<li key={ item.key || index }>
 									<label className={ 'dxui-chip' + ( item.included !== false ? ' is-on' : '' ) }>
 										<input
@@ -2151,7 +2157,7 @@ export default function ConvertWizard() {
 						</button>
 						{ showAdjust && (
 							<div className="dxui-adjust">
-								{ structures.map( ( item, index ) => (
+								{ structures.map( ( item, index ) => isPiece( item ) && (
 									<div className="dxui-card" key={ item.key || index }>
 										<SelectControl
 											label={ item.title || item.type }

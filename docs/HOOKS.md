@@ -87,7 +87,7 @@ deterministic pass alone. Filterable, so a site can turn the
 paid calls off for the crawl, and so the crawl can be tested
 end to end without spending anyone's credit.
 
-- `src/API/Converter_Controller.php:388` — value and arguments: `true`, `0`
+- `src/API/Converter_Controller.php:389` — value and arguments: `true`, `0`
 - `src/Structures/Site_From_Menu.php:285` — value and arguments: `! is_wp_error( $restyler->engine() )`, `$home_id`
 
 ### dx_ui_crawl_words
@@ -178,7 +178,7 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1525` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1533` — value and arguments: `$holders`, `$record`, `$page_id`
 
 ### dx_ui_form_limits
 
@@ -238,7 +238,7 @@ srcset and sizes.
 Seconds one round of an import in rounds adds files for: 20, a third of WP Engine's 60-second limit, like the steps of a
 page package's import (Transfer\Page_Import::step_budget()). Filterable: `dx_ui_import_round_seconds`.
 
-- `src/API/Converter_Controller.php:1100` — value and arguments: `20.0`
+- `src/API/Converter_Controller.php:1101` — value and arguments: `20.0`
 
 ### dx_ui_inline_styles
 
@@ -424,7 +424,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2970` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2978` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 
