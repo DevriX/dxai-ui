@@ -232,7 +232,7 @@ final class Page_Planner {
 				'requested' => false,
 			);
 		}
-		$text = $engine->complete( $req['system'], $req['user'], array( 'max_tokens' => 1500 ) ); // phpcs:ignore -- engines have complete(); Copy_Writer::engine() checks.
+		$text = $engine->complete( $req['system'], $req['user'], array( 'max_tokens' => 1500, 'effort' => 'low' ) ); // phpcs:ignore -- engines have complete(); Copy_Writer::engine() checks.
 		$budget->spend( $in, Ai_Budget::PLAN_OUT );
 		if ( is_wp_error( $text ) ) {
 			return array(

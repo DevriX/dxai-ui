@@ -26,6 +26,7 @@
 		{ "file": "verify-canvas-theme-sheets.php", "group": "ci" },
 		{ "file": "verify-chrome-choice.php", "group": "ci" },
 		{ "file": "verify-chrome-rules.php", "group": "ci" },
+		{ "file": "verify-claude-engine.php", "group": "ci" },
 		{ "file": "verify-composer-icons.php", "group": "ci" },
 		{ "file": "verify-composer-roles.php", "group": "ci" },
 		{ "file": "verify-converter.php", "group": "ci" },

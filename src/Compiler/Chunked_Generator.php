@@ -85,7 +85,7 @@ final class Chunked_Generator {
 		$user   = Prompt_Builder::user_chunk( $source->to_array(), $chunk, $notes, $index, $total );
 		$result = $this->engine->generate( $system, $user, array( 'max_tokens' => 8192 ) );
 
-		if ( is_wp_error( $result ) && in_array( $result->get_error_code(), array( 'dx_ui_engine_parse', 'dx_ui_engine_markup' ), true ) ) {
+		if ( is_wp_error( $result ) && in_array( $result->get_error_code(), array( 'dx_ui_engine_parse', 'dx_ui_engine_markup', 'dx_ui_engine_truncated' ), true ) ) {
 			Logger::store( array( Logger::entry( 'warning', sprintf( 'Chunk %d parse failed, retrying compact prompt.', $index + 1 ) ) ) );
 			$result = $this->engine->generate(
 				$system,

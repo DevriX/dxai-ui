@@ -35,7 +35,7 @@ final class Options {
 	public static function defaults(): array {
 		return array(
 			'active_engine'     => 'claude',
-			'anthropic_model'   => 'claude-sonnet-5',
+			'anthropic_model'   => \DX_UI\Engines\Claude_Engine::DEFAULT_MODEL,
 			'openai_model'      => 'gpt-5.6',
 			'grok_model'        => 'grok-4.6',
 			'deepseek_model'    => 'deepseek-v4-pro',
