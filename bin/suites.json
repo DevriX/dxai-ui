@@ -45,6 +45,7 @@
 		{ "file": "verify-design-document.php", "group": "ci" },
 		{ "file": "verify-design-system.php", "group": "ci" },
 		{ "file": "verify-dx-template.php", "group": "ci" },
+		{ "file": "verify-chrome-content-filters.php", "group": "ci" },
 		{ "file": "verify-generated-zip.php", "group": "ci" },
 		{ "file": "verify-harmony.php", "group": "ci" },
 		{ "file": "verify-header-menus.php", "group": "ci" },
