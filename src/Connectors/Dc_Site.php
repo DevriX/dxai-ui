@@ -18,7 +18,7 @@ namespace DX_UI\Connectors;
  * This reads the archive the way the design's own runtime does:
  *  - a file another page imports is a component, not a page;
  *  - a file that is a copy of another page (`… -export-`, `… (copy)`) is left out, and so is one with such a word anywhere in its
- *    name that shows the words of another page (`camelot-standalone-src` beside `Camelot Homepage`);
+ *    name that shows the words of another page (`acme-standalone-src` beside `Acme Homepage`);
  *  - the Home is the page named for it (home, homepage, index), else the page the header's first link opens;
  *  - every other page gets a route from its own name, without the words every page's name starts with
  *    ("WTS Why" → /why), and a title: its `<title>`, else the label the site's own links give it ("Why WTS");
@@ -112,9 +112,9 @@ final class Dc_Site {
 			}
 		}
 		/*
-		 * A copy named so anywhere in its name, whatever the rest says, when it shows the words another page does: Camelot's export
-		 * holds its page twice, as `Camelot Homepage` and as `camelot-standalone-src` (the source of its standalone bundle, a style
-		 * here and there apart), and the second became a page of its own at /camelot-standalone-src. A page of a site has words of
+		 * A copy named so anywhere in its name, whatever the rest says, when it shows the words another page does: an export
+		 * can hold its page twice, as `Acme Homepage` and as `acme-standalone-src` (the source of its standalone bundle, a style
+		 * here and there apart), and the second would become a page of its own at /acme-standalone-src. A page of a site has words of
 		 * its own, so one with a word like "old" in its name ("Old Town Service") stays.
 		 */
 		foreach ( array_keys( $candidates ) as $name ) {
