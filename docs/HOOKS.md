@@ -597,19 +597,19 @@ the proxy's address, and they share one limit.
 
 `dx_ui_update_channel`: 'stable' (releases only) or 'beta' (pre-releases too); by default the channel of the version running.
 
-- `src/Update/Github_Updater.php:72` — value and arguments: `$default`
+- `src/Update/Github_Updater.php:138` — value and arguments: `$default`
 
 ### dx_ui_update_checkout
 
 `dx_ui_update_checkout`: whether this copy is a development checkout, which is offered no update.
 
-- `src/Update/Github_Updater.php:65` — value and arguments: `$checkout`
+- `src/Update/Github_Updater.php:131` — value and arguments: `$checkout`
 
 ### dx_ui_update_repository
 
 `dx_ui_update_repository`: the GitHub repository ("owner/name") DX updates from; '' switches the updates off.
 
-- `src/Update/Github_Updater.php:48` — value and arguments: `self::REPOSITORY`
+- `src/Update/Github_Updater.php:114` — value and arguments: `self::REPOSITORY`
 
 ### dx_ui_use_dx_picture
 
