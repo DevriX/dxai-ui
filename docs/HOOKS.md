@@ -88,7 +88,7 @@ paid calls off for the crawl, and so the crawl can be tested
 end to end without spending anyone's credit.
 
 - `src/API/Converter_Controller.php:389` — value and arguments: `true`, `0`
-- `src/Structures/Site_From_Menu.php:285` — value and arguments: `! is_wp_error( $restyler->engine() )`, `$home_id`
+- `src/Structures/Site_From_Menu.php:288` — value and arguments: `! is_wp_error( $restyler->engine() )`, `$home_id`
 
 ### dx_ui_crawl_words
 
@@ -96,7 +96,7 @@ Whether a page built from an old site's page has its words written by the AI cho
 measure of its Home's sections. Default: when an AI is chosen and has a key.
 @param bool $write true.
 
-- `src/Structures/Site_From_Menu.php:822` — value and arguments: `true`
+- `src/Structures/Site_From_Menu.php:830` — value and arguments: `true`
 
 ### dx_ui_default_template
 
@@ -178,7 +178,7 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1533` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1538` — value and arguments: `$holders`, `$record`, `$page_id`
 
 ### dx_ui_form_limits
 
@@ -366,7 +366,7 @@ a draft while a person looks at the whole site before it goes live (Network\Site
 @param int    $home_id The design's Home.
 
 - `src/Pages/Team_Pages.php:2033` — value and arguments: `'publish'`, `$home`
-- `src/Structures/Site_From_Menu.php:982` — value and arguments: `'publish'`, `$home_id`
+- `src/Structures/Site_From_Menu.php:991` — value and arguments: `'publish'`, `$home_id`
 
 ### dx_ui_page_css_trim
 
@@ -380,7 +380,7 @@ Whether this page's stylesheet keeps only the rules its markup can use (Page_Css
 
 `dx_ui_pages_engine`: what builds the pages the design's menu links to — 'design' (from its own sections) or 'ai' — for this Home.
 
-- `src/Structures/Site_From_Menu.php:306` — value and arguments: `$engine === 'ai' ? 'ai' : 'design'`, `$home_id`
+- `src/Structures/Site_From_Menu.php:309` — value and arguments: `$engine === 'ai' ? 'ai' : 'design'`, `$home_id`
 
 ### dx_ui_picture_sizes
 
@@ -424,7 +424,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2978` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2987` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 

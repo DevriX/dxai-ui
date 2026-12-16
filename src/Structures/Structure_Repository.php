@@ -520,6 +520,8 @@ final class Structure_Repository {
 			return $page_id;
 		}
 		$created['page_id']        = $page_id;
+		// The pages this import updated in place, not made: the result screen counts them apart from the pages it created.
+		$created['updated_page_ids'] = $this->page_was_there ? array( (int) $page_id ) : array();
 		/*
 		 * The site's brand: this design's tokens go into the theme layer of
 		 * theme.json, where they are presets every core block can use and a
@@ -651,6 +653,9 @@ final class Structure_Repository {
 		$this->seo_title = $home_seo;
 		if ( ! is_wp_error( $extra_id ) ) {
 			$run['created']['extra_page_ids'][] = $extra_id;
+			if ( $this->page_was_there ) {
+				$run['created']['updated_page_ids'][] = (int) $extra_id;
+			}
 			update_post_meta( (int) $extra_id, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $part_key );
 			update_post_meta(
 				(int) $extra_id,
@@ -1906,6 +1911,9 @@ final class Structure_Repository {
 	/** The design's whole source, for a route page's stylesheet: its header and footer are on every page (Page_Css_Trim). */
 	private string $chrome_source = '';
 
+	/** Whether the page save_page() wrote last was there already, from an earlier import (updated in place, not created). */
+	private bool $page_was_there = false;
+
 	private function inject_navigation( string $markup, int $nav_id ): string {
 		if ( ! $this->inject_nav ) {
 			return $markup;
@@ -2702,8 +2710,9 @@ final class Structure_Repository {
 
 	private function save_page( string $title, string $content, string $css, string $js, array $design = array(), string $compiled_css = '', string $wrapper_class = '', string $raw_css = '', string $preferred_slug = '', string $source_html = '', string $wrapper_style = '', string $tailwind_config = '' ): int|\WP_Error {
 		$content = \DX_UI\Chrome\Page_Chrome::strip_blocks( $content );
-		list( $slug, $key ) = $this->page_identity( $preferred_slug, $title );
-		$existing           = $this->existing_page( $slug, $key );
+		list( $slug, $key )   = $this->page_identity( $preferred_slug, $title );
+		$existing             = $this->existing_page( $slug, $key );
+		$this->page_was_there = $existing instanceof \WP_Post;
 
 		$data = array(
 			'post_type'    => 'page',

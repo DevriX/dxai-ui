@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditFindings, brandApplyUrl, brandLine, summaryProblems } from '../assets/src/admin/importFlow.js';
+import { auditFindings, brandApplyUrl, brandLine, summaryCounts, summaryProblems } from '../assets/src/admin/importFlow.js';
 
 let fail = 0;
 let pass = 0;
@@ -78,6 +78,24 @@ ok( 'the import screen shows the line, from the save', /brandLine\( saved\?\.bra
 ok( '…with the link to the design\'s page', /brandApplyUrl\( saved\.brand, saved\.page\?\.id, links\?\.designs \)/.test( summary ) );
 const transfer = fs.readFileSync( path.join( here, '../assets/src/admin/components/TransferResult.js' ), 'utf8' );
 ok( 'Transfer\'s screen shows the same line', /import \{[^}]*\bbrandLine\b[^}]*\} from '\.\.\/importFlow'/.test( transfer ) && /brandLine\( result\.brand \)/.test( transfer ) && /brandApplyUrl\( result\.brand, page\.id, link\( 'designs' \) \)/.test( transfer ) && ! /function brandLine/.test( transfer ) );
+
+// Pages created and pages updated: a re-import updates the pages an earlier one made, and said "1 page created" for them. The save
+// names them (structures.updated_page_ids, Structure_Repository) and the crawl marks its rows (`updated`, Site_From_Menu).
+console.log( '\nPages created and updated' );
+const tally = ( s ) => {
+	const c = summaryCounts( s );
+	return { pages: c.pages, updated: c.updated, made: c.made, again: c.again };
+};
+ok( 'a first import: the design\'s page is created', JSON.stringify( tally( { page: { id: 5 }, structures: { extra_page_ids: [], updated_page_ids: [] } } ) ) === JSON.stringify( { pages: 1, updated: 0, made: { main: 1, extra: 0, crawled: 0 }, again: { main: 0, extra: 0, crawled: 0 } } ) );
+ok( 'imported again: it is updated, and none is created', ( ( c ) => c.pages === 0 && c.updated === 1 && c.again.main === 1 )( tally( { page: { id: 5 }, structures: { extra_page_ids: [], updated_page_ids: [ 5 ] } } ) ) );
+ok( 'route pages and the menu\'s pages are counted where they belong', JSON.stringify( tally( { page: { id: 5 }, structures: { extra_page_ids: [ 6, 7 ], updated_page_ids: [ 5, 7 ] }, pages_created: [ { id: 8, updated: true }, { id: 9 } ] } ) ) === JSON.stringify( { pages: 2, updated: 3, made: { main: 0, extra: 1, crawled: 1 }, again: { main: 1, extra: 1, crawled: 1 } } ) );
+ok( 'a page the save crawled itself, in its extra pages too, is counted once, as a page from the menu', ( ( c ) => c.pages === 2 && c.made.extra === 0 && c.made.crawled === 1 )( tally( { page: { id: 5 }, structures: { extra_page_ids: [ 8 ], updated_page_ids: [] }, pages_created: [ { id: 8 } ] } ) ) );
+ok( 'an older server that names no updated page: every page is created, as before', ( ( c ) => c.pages === 2 && c.updated === 0 )( tally( { page: { id: 5 }, structures: { extra_page_ids: [ 6 ] } } ) ) );
+ok( 'no answer: nothing', ( ( c ) => c.pages === 0 && c.updated === 0 )( tally( undefined ) ) );
+ok( 'the summary shows the pages it updated apart from those it created', /counts\.updated > 0 &&/.test( summary ) && /'page updated', 'pages updated'/.test( summary ) && /\( counts\.pages > 0 \|\| counts\.updated === 0 \)/.test( summary ) );
+const progress = fs.readFileSync( path.join( here, '../assets/src/admin/components/ImportProgress.js' ), 'utf8' );
+// The crawl's progress has `updated` already: when the job last moved, a time (Crawl_Job::progress()).
+ok( 'the crawl\'s progress reads its count of updated pages, not the time it last moved', /p\.pages_updated/.test( progress ) && /p\.pages_updated/.test( wizard ) && ! /\bp\.updated\b/.test( progress ) && ! /\bp\.updated\b/.test( wizard ) );
 
 console.log( `\n${ pass } passed, ${ fail } failed` );
 process.exit( fail > 0 ? 1 : 0 );

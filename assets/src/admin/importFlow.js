@@ -1271,17 +1271,39 @@ export function crawlStepText( p, engine ) {
 	}
 }
 
-/** Counts for the summary, from the save response merged with the crawl. */
+/**
+ * Counts for the summary, from the save response merged with the crawl. A page an earlier import made is updated in place, and
+ * counted apart (`updated`, by kind in `again`) from the pages this import created (`pages`, by kind in `made`): a re-import
+ * said "1 page created" for a page it only updated. The save names those pages (structures.updated_page_ids) and the crawl marks
+ * its rows (`updated`).
+ */
 export function summaryCounts( saved ) {
 	const s = saved || {};
-	const extra = Array.isArray( s.structures?.extra_page_ids ) ? s.structures.extra_page_ids.length : 0;
-	const crawled = Array.isArray( s.pages_created ) ? s.pages_created.length : 0;
+	const rows = Array.isArray( s.pages_created ) ? s.pages_created : [];
+	const crawledIds = new Set( rows.map( ( row ) => Number( row?.id ) ) );
+	const updatedIds = new Set( ( Array.isArray( s.structures?.updated_page_ids ) ? s.structures.updated_page_ids : [] ).map( Number ) );
+	// A save that ran the crawl itself lists the crawled pages among its extra pages too: each is counted once, as crawled.
+	const extraIds = ( Array.isArray( s.structures?.extra_page_ids ) ? s.structures.extra_page_ids : [] ).map( Number ).filter( ( id ) => ! crawledIds.has( id ) );
 	const main = s.page?.id ? 1 : 0;
+	const mainAgain = main && updatedIds.has( Number( s.page.id ) ) ? 1 : 0;
+	const again = {
+		main: mainAgain,
+		extra: extraIds.filter( ( id ) => updatedIds.has( id ) ).length,
+		crawled: rows.filter( ( row ) => row?.updated ).length,
+	};
+	const made = {
+		main: main - mainAgain,
+		extra: extraIds.length - again.extra,
+		crawled: rows.length - again.crawled,
+	};
 	return {
 		main,
-		extra,
-		crawled,
-		pages: main + extra + crawled,
+		extra: extraIds.length,
+		crawled: rows.length,
+		pages: made.main + made.extra + made.crawled,
+		updated: again.main + again.extra + again.crawled,
+		made,
+		again,
 		restyled: Number( s.pages_restyled || 0 ),
 		// How they were built: 'design' (from the design's own sections, no AI) or an AI engine's id.
 		restyleEngine: String( s.restyle_engine || '' ),

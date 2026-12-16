@@ -827,8 +827,8 @@ export default function ConvertWizard() {
 					type: 'done',
 					id: 'compile',
 					detail: sprintf(
-						/* translators: %d: number of sections */
-						_n( '%d section compiled', '%d sections compiled', next.filter( isPiece ).length, 'dx-ui' ),
+						/* translators: %d: number of pieces (the header, the footer and the sections) */
+						_n( '%d piece compiled', '%d pieces compiled', next.filter( isPiece ).length, 'dx-ui' ),
 						next.filter( isPiece ).length
 					) + ( typeof score === 'number' ? ' · ' + sprintf(
 						/* translators: %d: fidelity score out of 100 */
@@ -1465,8 +1465,12 @@ export default function ConvertWizard() {
 	}
 
 	function crawlTally( p ) {
+		// `created` counts every page the crawl saved; `pages_updated` those of them an earlier import had made (`updated` is when
+		// the crawl last moved, a time).
+		const made = Math.max( 0, ( p.created || 0 ) - ( p.pages_updated || 0 ) );
 		return [
-			sprintf( /* translators: %d: pages created */ _n( '%d page created', '%d pages created', p.created || 0, 'dx-ui' ), p.created || 0 ),
+			sprintf( /* translators: %d: pages created */ _n( '%d page created', '%d pages created', made, 'dx-ui' ), made ),
+			p.pages_updated ? sprintf( /* translators: %d: pages updated */ _n( '%d page updated', '%d pages updated', p.pages_updated, 'dx-ui' ), p.pages_updated ) : '',
 			p.ai === false
 				? ''
 				: ! p.engine || p.engine === 'design'
@@ -1499,6 +1503,7 @@ export default function ConvertWizard() {
 		}
 		const tally = {
 			created: merged.pages_created.length,
+			pages_updated: merged.pages_created.filter( ( row ) => row?.updated ).length,
 			restyled: merged.pages_restyled,
 			errors: merged.crawl_errors.length,
 			ai: p.ai,
@@ -1547,7 +1552,9 @@ export default function ConvertWizard() {
 
 	function crawlPartial( base ) {
 		const c = crawl || {};
-		const created = ( c.queue || [] ).filter( ( row ) => row.state === 'created' ).map( ( row ) => ( { id: row.id, label: row.label, path: row.path } ) );
+		const created = ( c.queue || [] )
+			.filter( ( row ) => row.state === 'created' || row.state === 'updated' )
+			.map( ( row ) => ( { id: row.id, label: row.label, path: row.path, ...( row.state === 'updated' ? { updated: true } : {} ) } ) );
 		return {
 			...base,
 			pages_created: created,

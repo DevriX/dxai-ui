@@ -461,6 +461,7 @@
 }
 
 #dx-ui-app .dxui-crawl__queue .is-created .dxui-crawl__dot,
+#dx-ui-app .dxui-crawl__queue .is-updated .dxui-crawl__dot,
 #dx-ui-app .dxui-crawl__queue .is-done .dxui-crawl__dot {
 	background: var(--dxui-ok);
 	border-color: var(--dxui-ok);

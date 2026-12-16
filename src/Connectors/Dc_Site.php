@@ -17,7 +17,8 @@ namespace DX_UI\Connectors;
  *
  * This reads the archive the way the design's own runtime does:
  *  - a file another page imports is a component, not a page;
- *  - a file that is a copy of another page (`… -export-`, `… (copy)`) is left out;
+ *  - a file that is a copy of another page (`… -export-`, `… (copy)`) is left out, and so is one with such a word anywhere in its
+ *    name that shows the words of another page (`camelot-standalone-src` beside `Camelot Homepage`);
  *  - the Home is the page named for it (home, homepage, index), else the page the header's first link opens;
  *  - every other page gets a route from its own name, without the words every page's name starts with
  *    ("WTS Why" → /why), and a title: its `<title>`, else the label the site's own links give it ("Why WTS");
@@ -29,6 +30,9 @@ final class Dc_Site {
 
 	/** Words a copy of a page is named with, at the end of its name. */
 	private const COPY = '/^(.+?)\s*[-(\[]+\s*(?:export|copy|offline|standalone|backup|old|draft)\s*[-)\]]*\s*$/i';
+
+	/** The same words, anywhere in a name, as a word of their own. */
+	private const COPY_WORD = '/(?:^|[\s_.\-(\[])(?:export|copy|offline|standalone|backup|old|draft)(?=$|[\s_.\-)\]])/i';
 
 	/**
 	 * @param array<string, string> $files Archive path → text, every `.dc.html` of the archive.
@@ -107,6 +111,28 @@ final class Dc_Site {
 				unset( $candidates[ $name ] );
 			}
 		}
+		/*
+		 * A copy named so anywhere in its name, whatever the rest says, when it shows the words another page does: Camelot's export
+		 * holds its page twice, as `Camelot Homepage` and as `camelot-standalone-src` (the source of its standalone bundle, a style
+		 * here and there apart), and the second became a page of its own at /camelot-standalone-src. A page of a site has words of
+		 * its own, so one with a word like "old" in its name ("Old Town Service") stays.
+		 */
+		foreach ( array_keys( $candidates ) as $name ) {
+			if ( count( $candidates ) < 2 || preg_match( self::COPY_WORD, $name ) !== 1 ) {
+				continue;
+			}
+			$words = self::words( (string) $candidates[ $name ]['template'] );
+			if ( $words === '' ) {
+				continue;
+			}
+			foreach ( $candidates as $other => $p ) {
+				if ( $other !== $name && self::words( (string) $p['template'] ) === $words ) {
+					$skipped[] = $name;
+					unset( $candidates[ $name ] );
+					break;
+				}
+			}
+		}
 
 		$home   = self::home( $candidates, $components );
 		$prefix = self::common_prefix( array_keys( $candidates ) );
@@ -168,6 +194,13 @@ final class Dc_Site {
 			'components' => $components,
 			'skipped'    => $skipped,
 		);
+	}
+
+	/** The words a template shows, in order: no markup, script, style or template (a picture the bundler keeps), spaces made one. */
+	private static function words( string $template ): string {
+		$text = (string) preg_replace( array( '/<(script|style|template|helmet)\b[^>]*>[\s\S]*?<\/\1>/i', '/<!--[\s\S]*?-->/', '/<[^>]*>/' ), ' ', $template );
+
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
 	/** Whether a template is a single header, footer or nav and nothing else. */

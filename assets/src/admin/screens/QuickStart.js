@@ -100,7 +100,8 @@ export function QuickPlan( { plan, canCrawl, crawlWanted, crawlCount, pagesEngin
 		<section className="dxui-stage-card dxui-quick">
 			<h3 className="dxui-step-title">{ __( 'Your new site', 'dx-ui' ) }</h3>
 			<p className="dxui-muted">
-				{ sprintf( /* translators: %d: sections read in the design */ _n( 'The design is read: %d section. This is what will be made.', 'The design is read: %d sections. This is what will be made.', sections, 'dx-ui' ), sections ) }
+				{ /* The pieces the import places (the header, the footer, the sections), not the sections the design's document reads after it. */ }
+				{ sprintf( /* translators: %d: pieces of the design (its header, footer and sections) */ _n( 'The design is read: %d piece (its header, footer and sections). This is what will be made.', 'The design is read: %d pieces (its header, footer and sections). This is what will be made.', sections, 'dx-ui' ), sections ) }
 			</p>
 			<ul className="dxui-quick__plan">
 				{ lines.map( ( l ) => (

@@ -143,6 +143,26 @@ function ChromeRows( { report, outcome, menusUrl, widgetsUrl } ) {
  * The end of an import: what exists now, where to go to see or change it,
  * and — as plainly as the successes — what did not work.
  */
+/**
+ * Which pages a count is, when it is more than the design's page: the design page, its routes, the pages built from the menu.
+ *
+ * @param {Object} kinds main, extra and crawled (summaryCounts()'s `made` or `again`).
+ */
+function pageKinds( kinds ) {
+	if ( ! kinds || ( ! kinds.extra && ! kinds.crawled ) ) {
+		return null;
+	}
+	return (
+		<em>
+			{ [
+				kinds.main ? __( '1 design page', 'dx-ui' ) : '',
+				kinds.extra ? sprintf( /* translators: %d: route pages */ _n( '%d route', '%d routes', kinds.extra, 'dx-ui' ), kinds.extra ) : '',
+				kinds.crawled ? sprintf( /* translators: %d: pages built from the menu */ _n( '%d from the menu', '%d from the menu', kinds.crawled, 'dx-ui' ), kinds.crawled ) : '',
+			].filter( Boolean ).join( ' · ' ) }
+		</em>
+	);
+}
+
 export default function ImportSummary( { saved, links, elapsed, crawlStopped, crawlRan, chromeAsked, headingRef, onReset, front, onFront, children } ) {
 	const counts = summaryCounts( saved );
 	const report = chromeReport( saved );
@@ -211,19 +231,21 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 			) }
 
 			<ul className="dxui-done__counts">
-				<li>
-					<strong>{ counts.pages }</strong>
-					<span>{ _n( 'page created', 'pages created', counts.pages, 'dx-ui' ) }</span>
-					{ ( counts.extra > 0 || counts.crawled > 0 ) && (
-						<em>
-							{ [
-								counts.main ? __( '1 design page', 'dx-ui' ) : '',
-								counts.extra ? sprintf( /* translators: %d: route pages */ _n( '%d route', '%d routes', counts.extra, 'dx-ui' ), counts.extra ) : '',
-								counts.crawled ? sprintf( /* translators: %d: pages built from the menu */ _n( '%d from the menu', '%d from the menu', counts.crawled, 'dx-ui' ), counts.crawled ) : '',
-							].filter( Boolean ).join( ' · ' ) }
-						</em>
-					) }
-				</li>
+				{ /* The pages this import created, and apart from them those an earlier import made and this one updated in place. */ }
+				{ ( counts.pages > 0 || counts.updated === 0 ) && (
+					<li>
+						<strong>{ counts.pages }</strong>
+						<span>{ _n( 'page created', 'pages created', counts.pages, 'dx-ui' ) }</span>
+						{ pageKinds( counts.made ) }
+					</li>
+				) }
+				{ counts.updated > 0 && (
+					<li>
+						<strong>{ counts.updated }</strong>
+						<span>{ _n( 'page updated', 'pages updated', counts.updated, 'dx-ui' ) }</span>
+						{ pageKinds( counts.again ) }
+					</li>
+				) }
 				{ crawlRan && (
 					<li>
 						<strong>{ counts.restyled }</strong>
