@@ -4,7 +4,7 @@ import apiFetch from '@wordpress/api-fetch';
 import { Button, Notice, SearchControl, SelectControl, Spinner } from '@wordpress/components';
 import Page from '../components/Page';
 import StatusChips, { sourceLabel } from '../components/StatusChips';
-import { dateOf, designHash, link } from '../router';
+import { dateOf, designHash, link, setTitle } from '../router';
 
 /*
  * Designs: every design on the site, one row each — what it is, how many pages it has, where it is (the six chips) and
@@ -48,6 +48,11 @@ export default function DesignsScreen() {
 	const [ source, setSource ] = useState( '' );
 	const [ state, setState ] = useState( '' );
 	const [ page, setPage ] = useState( 1 );
+
+	// Back from a design, the browser's title is the screen's own again.
+	useEffect( () => {
+		setTitle();
+	}, [] );
 
 	useEffect( () => {
 		apiFetch( { path: '/dx-ui/v1/design' } )

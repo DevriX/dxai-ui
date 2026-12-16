@@ -86,6 +86,11 @@ jobs:
       - name: Build my site saves once, and only with its pages held
         run: node bin/verify-quick-build.mjs
 
+      # The admin for a keyboard and a screen reader: file pickers reachable, fields named, the tabs links, the focus and the
+      # browser's title following the screen (no browser, no site).
+      - name: The admin screens work from the keyboard and name what they show
+        run: node bin/verify-admin-a11y.mjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

@@ -28,7 +28,7 @@ function SecretField( { field, settings, update, remove, busy } ) {
 				</Notice>
 			) }
 			<TextControl
-				label=""
+				label={ field.label }
 				hideLabelFromVision
 				type="password"
 				autoComplete="off"

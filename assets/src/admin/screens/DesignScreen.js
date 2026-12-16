@@ -15,7 +15,7 @@ import CheckFinding from '../components/CheckFinding';
 import TransferImport from '../components/TransferImport';
 import { loadTransferInfo } from '../components/TransferExport';
 import { confirmRestore } from '../components/Collections';
-import { TABS, dateOf, designHash, link } from '../router';
+import { TABS, dateOf, designHash, link, setTitle } from '../router';
 
 /*
  * One design's page: its name and facts, what to do with it, where it is (the six chips), and its work in tabs —
@@ -41,16 +41,17 @@ const KINDS = {
 	own: __( 'Of the design', 'dx-ui' ),
 };
 
+// Links to the design's parts, each its own address: a navigation, the open one marked current (not ARIA tabs, which would
+// promise arrow keys and a panel each).
 function Tabs( { id, tab, counts } ) {
 	return (
 		<nav className="dxui-tabs" aria-label={ __( 'The design', 'dx-ui' ) }>
-			<ul role="tablist">
+			<ul>
 				{ TABS.map( ( name ) => (
-					<li key={ name } role="presentation">
+					<li key={ name }>
 						<a
-							role="tab"
 							href={ designHash( id, name ) }
-							aria-selected={ tab === name ? 'true' : 'false' }
+							aria-current={ tab === name ? 'page' : undefined }
 							className={ 'dxui-tabs__tab' + ( tab === name ? ' is-current' : '' ) }
 						>
 							{ TAB_LABELS[ name ] }
@@ -358,6 +359,16 @@ export default function DesignScreen( { id, tab } ) {
 			.catch( ( e ) => setError( e.message || __( 'The design could not be read.', 'dx-ui' ) ) );
 	}, [ id, stamp ] );
 
+	// The browser's title names the tab and the design (Look ‹ <design> ‹ Designs ‹ <site>), as the screen does.
+	const named = data ? data.title : '';
+	useEffect( () => {
+		if ( error ) {
+			setTitle( __( 'Design', 'dx-ui' ) );
+		} else if ( named ) {
+			setTitle( TAB_LABELS[ tab ], named );
+		}
+	}, [ error, named, tab ] );
+
 	const refresh = () => setStamp( ( s ) => s + 1 );
 	const crumbs = [ { label: __( 'Designs', 'dx-ui' ), href: '#/' }, { label: data ? data.title : '…' } ];
 
@@ -371,7 +382,7 @@ export default function DesignScreen( { id, tab } ) {
 	}
 	if ( ! data ) {
 		return (
-			<Page title="…" crumbs={ crumbs }>
+			<Page title="…" crumbs={ crumbs } ready={ false }>
 				<Spinner />
 			</Page>
 		);
@@ -400,7 +411,7 @@ export default function DesignScreen( { id, tab } ) {
 		<Page title={ data.title } crumbs={ crumbs } meta={ meta } actions={ actions } className="dxui-page--design">
 			<StatusChips status={ s } id={ id } />
 			<Tabs id={ id } tab={ tab } counts={ counts } />
-			<div className="dxui-tab" role="tabpanel" key={ tab }>
+			<div className="dxui-tab" key={ tab }>
 				{ tab === 'overview' && (
 					<>
 						<WhatsNext id={ id } items={ data.next } />
