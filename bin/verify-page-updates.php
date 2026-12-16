@@ -249,7 +249,9 @@ $renamed = $save( array( 'slug' => '/page-updates-elsewhere-' . $tag . '/' ) );
 $expect( 'a design page saved at another address is a new page: created, not updated, beside the route page it updates', is_array( $renamed ) && (int) ( $renamed['page_id'] ?? 0 ) !== $home_id && array_map( 'intval', (array) ( $renamed['updated_page_ids'] ?? array() ) ) === $routes, is_array( $renamed ) ? array( 'page' => $renamed['page_id'] ?? 0, 'updated' => $renamed['updated_page_ids'] ?? array() ) : '' );
 
 echo "\nThe crawl says which pages it updated\n";
-$old   = home_url( '/dxui-verify-old-site-' . $tag . '/' );
+// The old site is another site, at a public address: on CI this site is http://wordpress, which is no old site's address
+// (Site_Origin), and the fetcher refuses a host that does not resolve (Url_Guard). Every request to it is answered here.
+$old   = 'https://example.com/dxui-verify-old-site-' . $tag . '/';
 $about_url = $old . 'about-us/';
 $crawl_site = $archive(
 	'crawl-' . $tag,
@@ -270,7 +272,9 @@ $answer_old_site = static function ( $pre, $args, $url ) use ( $old, &$fetched )
 		);
 	}
 	if ( ! str_starts_with( $url, $old ) ) {
-		return $pre;
+		// Nothing leaves the test: not the old site's other pages, and not the AI engine a crawl rebuilds pages with when the
+		// site has a key (it builds them from the design then, as on a site without one).
+		return new WP_Error( 'dxui_verify_offline', 'Not answered by the test.' );
 	}
 	++$fetched;
 

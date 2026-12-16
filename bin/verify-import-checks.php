@@ -356,7 +356,9 @@ $expect( 'a page that is no design\'s is a 404', 404 === $missing->get_status(),
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 echo "\nThe pages a crawl of the old site builds\n";
-$old     = home_url( '/dxui-verify-checks-old-' . $tag . '/' );
+// The old site is another site, at a public address: on CI this site is http://wordpress, which is no old site's address
+// (Site_Origin), and the fetcher refuses a host that does not resolve (Url_Guard). Every request to it is answered here.
+$old     = 'https://example.com/dxui-verify-checks-old-' . $tag . '/';
 $fetched = 0;
 $serve   = static function ( $pre, $args, $url ) use ( $old, &$fetched ) {
 	$url = (string) $url;
@@ -372,7 +374,9 @@ $serve   = static function ( $pre, $args, $url ) use ( $old, &$fetched ) {
 		);
 	}
 	if ( ! str_starts_with( $url, $old ) ) {
-		return $pre;
+		// Nothing leaves the test: not the old site's other pages, and not the AI engine a crawl rebuilds pages with when the
+		// site has a key (it builds them from the design then, as on a site without one).
+		return new WP_Error( 'dxui_verify_offline', 'Not answered by the test.' );
 	}
 	++$fetched;
 
