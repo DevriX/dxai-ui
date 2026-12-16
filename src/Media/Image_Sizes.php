@@ -46,13 +46,196 @@ final class Image_Sizes {
 			if ( preg_match( '/(?:^|\s)wp-image-\d+(?:\s|$)/', (string) $tags->get_attribute( 'class' ) ) === 1 || $tags->get_attribute( 'srcset' ) !== null ) {
 				continue;
 			}
-			$id = self::attachment( (string) $tags->get_attribute( 'src' ) );
-			if ( $id > 0 ) {
-				$tags->add_class( 'wp-image-' . $id );
+			$src = (string) $tags->get_attribute( 'src' );
+			$id  = self::attachment( $src );
+			if ( $id < 1 ) {
+				continue;
+			}
+			$tags->add_class( 'wp-image-' . $id );
+			$size = self::drawn_size( $id, $src, (string) $tags->get_attribute( 'style' ), (string) $tags->get_attribute( 'class' ) );
+			if ( null !== $size ) {
+				$tags->set_attribute( 'width', (string) $size[0] );
+				$tags->set_attribute( 'height', (string) $size[1] );
 			}
 		}
 
 		return $tags->get_updated_html();
+	}
+
+	/**
+	 * The width and height to write on a picture whose design says how big it is drawn, or null when it does not say.
+	 *
+	 * WordPress writes the file's own size when a tag has none, and from it `sizes` ("(max-width: 1440px) 100vw, 1440px") and,
+	 * for the first pictures of a page, `fetchpriority="high"` by their area. A logo drawn 96 px high from a 1440 × 1000 file
+	 * then asked a phone for a file a screen wide and took the page's high priority from its real first picture; an icon drawn
+	 * 30 px did the same. The design says how big it draws a picture: its own style (`height:96px;width:auto`, the largest of a
+	 * `clamp()`, a `max-width`) or its utility classes (`h-8 w-auto`, `size-10`, `w-[200px]`, the largest of its breakpoints).
+	 * The size written keeps the file's proportions, so WordPress offers the same scaled files (a cropped one has other
+	 * proportions and is never offered), and is the smallest that covers the drawn box, so no screen gets a picture too small; it
+	 * is never more than the file. A width and height the design wrote (often the file's) give way to it. A picture whose size is
+	 * the space it is in (`w-full`, `width:100%`) says nothing, and keeps what WordPress writes.
+	 *
+	 * @return array{0:int, 1:int}|null
+	 */
+	public static function drawn_size( int $id, string $src, string $style, string $class ): ?array {
+		$file = self::file_size( $id, $src );
+		if ( null === $file ) {
+			return null;
+		}
+		$from_style = self::style_box( $style );
+		$from_class = self::class_box( $class );
+		$box        = array( null, null );
+		$auto       = array( null, null );
+		foreach ( array( 0, 1 ) as $i ) {
+			// A style on the element is stronger than a class, dimension by dimension.
+			$side = null !== $from_style[ $i ]['state'] ? $from_style[ $i ] : $from_class[ $i ];
+			$max  = $from_style[ $i ]['max'] ?? $from_class[ $i ]['max'];
+			if ( 'px' === $side['state'] ) {
+				$box[ $i ] = (float) $side['px'];
+			} elseif ( 'fluid' === $side['state'] ) {
+				// As wide as the space it is in: only a maximum the design set says how big that is.
+				if ( null === $max ) {
+					return null;
+				}
+				$box[ $i ] = $max;
+			} else {
+				// Auto, or not said: it follows the other dimension, within a maximum the design set.
+				$auto[ $i ] = $max;
+			}
+		}
+		if ( null === $box[0] && null === $box[1] ) {
+			// Neither is set: only maxima say how big it can be.
+			$box = $auto;
+		}
+		if ( null === $box[0] && null === $box[1] ) {
+			return null;
+		}
+		$scale = max( null === $box[0] ? 0.0 : $box[0] / $file[0], null === $box[1] ? 0.0 : $box[1] / $file[1] );
+		$scale = min( 1.0, $scale );
+		if ( $scale <= 0.0 ) {
+			return null;
+		}
+
+		return array( max( 1, (int) ceil( $file[0] * $scale - 0.01 ) ), max( 1, (int) ceil( $file[1] * $scale - 0.01 ) ) );
+	}
+
+	/**
+	 * The width and height of the file a picture shows: the attachment's, or the one of its sizes its address names.
+	 *
+	 * @return array{0:int, 1:int}|null
+	 */
+	private static function file_size( int $id, string $src ): ?array {
+		$meta = wp_get_attachment_metadata( $id );
+		if ( ! is_array( $meta ) || empty( $meta['width'] ) || empty( $meta['height'] ) ) {
+			return null;
+		}
+		$name = wp_basename( (string) strtok( $src, '?#' ) );
+		foreach ( $meta['sizes'] ?? array() as $size ) {
+			if ( $size['file'] === $name ) {
+				return array( (int) $size['width'], (int) $size['height'] );
+			}
+		}
+
+		return array( (int) $meta['width'], (int) $meta['height'] );
+	}
+
+	/**
+	 * How an element's own style sizes it, dimension by dimension: a length in pixels (`px`), `auto`, anything else (`fluid`: a
+	 * percentage, a viewport unit, a calc()), or nothing (state null); and a maximum in pixels it sets, if any.
+	 *
+	 * @return array{0:array{state:string|null, px:float|null, max:float|null}, 1:array{state:string|null, px:float|null, max:float|null}}
+	 */
+	private static function style_box( string $style ): array {
+		$props = array();
+		foreach ( explode( ';', $style ) as $declaration ) {
+			$parts = explode( ':', $declaration, 2 );
+			if ( count( $parts ) === 2 ) {
+				$props[ strtolower( trim( $parts[0] ) ) ] = strtolower( trim( (string) preg_replace( '/\s*!important\s*$/i', '', $parts[1] ) ) );
+			}
+		}
+		$box = array();
+		foreach ( array( 0 => 'width', 1 => 'height' ) as $i => $prop ) {
+			$value     = $props[ $prop ] ?? null;
+			$px        = null === $value ? null : self::px( $value );
+			$box[ $i ] = array(
+				'state' => null === $value ? null : ( null !== $px ? 'px' : ( 'auto' === $value ? 'auto' : 'fluid' ) ),
+				'px'    => $px,
+				'max'   => self::px( $props[ 'max-' . $prop ] ?? '' ),
+			);
+		}
+
+		return $box;
+	}
+
+	/** A length in pixels: px, rem (16 px), or the largest a clamp() allows; null for any other. */
+	private static function px( string $value ): ?float {
+		if ( preg_match( '/^clamp\(.*,\s*([^,()]+)\)$/', $value, $m ) === 1 ) {
+			$value = trim( $m[1] );
+		}
+		if ( preg_match( '/^(\d+(?:\.\d+)?|\.\d+)(px|rem)$/', $value, $m ) !== 1 ) {
+			return null;
+		}
+		$n = (float) $m[1] * ( 'rem' === $m[2] ? 16 : 1 );
+
+		return $n > 0 ? $n : null;
+	}
+
+	/**
+	 * How an element's utility classes size it, dimension by dimension, at any screen width: the largest length in pixels they
+	 * set (`px`), `auto`, any other size (`fluid`: w-full, w-1/2, w-screen…, at any width), or nothing; and the largest maximum in
+	 * pixels. A class of a state (hover:, dark:, group-hover:…) is not how it is drawn.
+	 *
+	 * @return array{0:array{state:string|null, px:float|null, max:float|null}, 1:array{state:string|null, px:float|null, max:float|null}}
+	 */
+	private static function class_box( string $class ): array {
+		$box = array(
+			0 => array( 'state' => null, 'px' => null, 'max' => null ),
+			1 => array( 'state' => null, 'px' => null, 'max' => null ),
+		);
+		foreach ( preg_split( '/\s+/', trim( $class ) ) ?: array() as $token ) {
+			$token = (string) preg_replace( '/^(?:(?:sm|md|lg|xl|2xl):)?!?/', '', $token, 1 );
+			if ( str_contains( $token, ':' ) || preg_match( '/^(max-)?(w|h|size)-(.+)$/', $token, $m ) !== 1 ) {
+				continue;
+			}
+			$n     = self::utility_px( $m[3] );
+			$sides = 'size' === $m[2] ? array( 0, 1 ) : array( 'w' === $m[2] ? 0 : 1 );
+			foreach ( $sides as $i ) {
+				if ( '' !== $m[1] ) {
+					if ( null !== $n ) {
+						$box[ $i ]['max'] = max( $box[ $i ]['max'] ?? 0.0, $n );
+					}
+					continue;
+				}
+				if ( 'fluid' === $box[ $i ]['state'] ) {
+					continue;
+				}
+				if ( null !== $n ) {
+					$box[ $i ]['state'] = 'px';
+					$box[ $i ]['px']    = max( $box[ $i ]['px'] ?? 0.0, $n );
+				} elseif ( 'auto' === $m[3] ) {
+					$box[ $i ]['state'] = $box[ $i ]['state'] ?? 'auto';
+				} else {
+					$box[ $i ]['state'] = 'fluid';
+				}
+			}
+		}
+
+		return $box;
+	}
+
+	/** A utility's value in pixels: the spacing scale (4 px a step, `px` 1 px) or an arbitrary length; null for any other. */
+	private static function utility_px( string $value ): ?float {
+		if ( 'px' === $value ) {
+			return 1.0;
+		}
+		if ( preg_match( '/^\d+(?:\.5)?$/', $value ) === 1 ) {
+			return (float) $value * 4 > 0 ? (float) $value * 4 : null;
+		}
+		if ( preg_match( '/^\[(.+)\]$/', $value, $m ) === 1 ) {
+			return self::px( $m[1] );
+		}
+
+		return null;
 	}
 
 	/**

@@ -102,6 +102,7 @@
 		{ "file": "eval-ai.php", "group": "paid", "args": [ "live" ], "needs": "an AI engine with a key in Settings (a few cents a run); SKIP without" },
 		{ "file": "verify-video-facade.php", "group": "ci" },
 		{ "file": "verify-webp.php", "group": "ci" },
+		{ "file": "verify-image-drawn-size.php", "group": "ci" },
 		{ "file": "verify-image-quality.php", "group": "ci" },
 		{ "file": "verify-internal-links.php", "group": "ci" },
 		{ "file": "verify-css-scoper.php", "group": "ci" },

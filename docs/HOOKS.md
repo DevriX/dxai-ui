@@ -231,7 +231,7 @@ srcset and sizes.
 @param bool $on Whether the page is a design's.
 @param int  $id The page.
 
-- `src/Media/Image_Sizes.php:102` — value and arguments: `$id > 0 && Page_Meta::is_design_page( $id )`, `$id`
+- `src/Media/Image_Sizes.php:285` — value and arguments: `$id > 0 && Page_Meta::is_design_page( $id )`, `$id`
 
 ### dx_ui_import_round_seconds
 
