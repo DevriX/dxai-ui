@@ -251,7 +251,12 @@ $image = wp_insert_attachment(
 if ( $image > 0 ) {
 	set_post_thumbnail( $ids[0], $image );
 }
+// The loop lists the two posts made here, of all the site's: a fresh site's first post can be newer than they are (CI makes the
+// site moments before the suites run), and which posts the site has is not what is checked. Newest first is.
+$ours = static fn( array $vars ): array => array( 'post__in' => $ids ) + $vars;
+add_filter( 'query_loop_block_query_vars', $ours );
 $drawn = do_blocks( $block );
+remove_filter( 'query_loop_block_query_vars', $ours );
 // What is drawn is read by its tags and their classes, in any order: core orders a block's classes and attributes, and a
 // release may order them otherwise. A failure shows it on one line, so CI's note on the run carries it.
 $tagged = static function ( string $html, string $tag, array $classes, array $attrs = array() ): int {
@@ -282,7 +287,7 @@ $link    = array(
 	'href'   => get_permalink( $ids[0] ),
 	'target' => '_self',
 );
-$expect( 'the two newest posts are listed, each in an article with the card\'s class, in the list\'s grid', 1 === $tagged( $drawn, '', array( 'grid', 'md:grid-cols-3', 'gap-6', 'wp-block-post-template' ) ) && 2 === $tagged( $drawn, 'article', array( 'wp-block-group', 'group', 'card', 'rounded-xl' ) ) && str_contains( $drawn, 'Verify loop newer' ) && str_contains( $drawn, 'Verify loop older' ), $flat );
+$expect( 'the two posts are listed, the newer first, each in an article with the card\'s class, in the list\'s grid', 1 === $tagged( $drawn, '', array( 'grid', 'md:grid-cols-3', 'gap-6', 'wp-block-post-template' ) ) && 2 === $tagged( $drawn, 'article', array( 'wp-block-group', 'group', 'card', 'rounded-xl' ) ) && false !== strpos( $drawn, 'Verify loop newer' ) && strpos( $drawn, 'Verify loop newer' ) < (int) strpos( $drawn, 'Verify loop older' ), $flat );
 $expect( 'each with its excerpt and a link in the card\'s words to the post', str_contains( $drawn, 'Excerpt of Verify loop newer' ) && 1 === $tagged( $drawn, 'a', array( 'cta', 'font-semibold', 'wp-block-read-more' ), $link ) && str_contains( $drawn, '>Weiterlesen<' ), $flat );
 $expect( 'a post\'s picture is drawn in the card\'s picture box', $picture, $flat );
 $none = static fn( array $vars ): array => array( 'post__in' => array( PHP_INT_MAX ) ) + $vars;
