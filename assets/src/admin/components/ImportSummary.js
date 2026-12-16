@@ -1,5 +1,6 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { CHROME_INSTALL, CHROME_KEEP, auditFindings, brandApplyUrl, brandLine, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
+import { CHROME_INSTALL, CHROME_KEEP, auditFindings, homeFindingLink, pageAudits, brandApplyUrl, brandLine, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
+import CheckFinding from './CheckFinding';
 import './import.css';
 
 /**
@@ -173,6 +174,10 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 	const kept = Array.isArray( saved?.pages_skipped ) ? saved.pages_skipped.filter( ( p ) => p && p.reason && p.reason !== 'home' ) : [];
 	// What the import checks found: shown open above the buttons, not in Details.
 	const findings = auditFindings( saved );
+	// …and on the import's other pages, a page each.
+	const others = pageAudits( saved );
+	// The design's Blocks tab, where a page that is mostly HTML blocks gets native ones.
+	const blocksTab = links?.designs && saved?.page?.id ? links.designs + '#/design/' + saved.page.id + '/blocks' : '';
 	const problems = summaryProblems( saved, { crawlStopped, report, outcome } );
 
 	const menusUrl = report.menusUrl || links?.menus || ( report.menus && report.menus.length ? 'nav-menus.php' : '' );
@@ -322,7 +327,35 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 					<ul>
 						{ findings.map( ( finding, i ) => (
 							<li key={ ( finding.check || '' ) + i }>
-								{ finding.check && <code>{ finding.check }</code> } { finding.detail }
+								<CheckFinding finding={ finding } link={ homeFindingLink( finding, saved ) } tabLink={ finding.check === 'editability' ? blocksTab : '' } />
+							</li>
+						) ) }
+					</ul>
+				</div>
+			) }
+
+			{ others.length > 0 && (
+				<div className="dxui-done__checks" role="note">
+					<p>
+						<strong>
+							{ sprintf(
+								/* translators: %d: number of pages. */
+								_n( 'The import checks found something to fix on %d other page:', 'The import checks found something to fix on %d other pages:', others.length, 'dx-ui' ),
+								others.length
+							) }
+						</strong>
+					</p>
+					<ul>
+						{ others.map( ( page ) => (
+							<li key={ page.id }>
+								{ page.edit ? <a href={ page.edit }>{ page.title || __( '(no title)', 'dx-ui' ) }</a> : ( page.title || __( '(no title)', 'dx-ui' ) ) }
+								<ul>
+									{ page.findings.map( ( finding, i ) => (
+										<li key={ ( finding.check || '' ) + i }>
+											<CheckFinding finding={ finding } link={ finding.link || '' } tabLink={ finding.tab === 'blocks' ? blocksTab : '' } />
+										</li>
+									) ) }
+								</ul>
 							</li>
 						) ) }
 					</ul>

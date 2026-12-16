@@ -282,6 +282,21 @@
 	width: 160px;
 }
 
+/* What the import checks found on a page: the count in its row, the findings in a row under it. */
+#dx-ui-app .dxui-pages__checks {
+	width: 140px;
+}
+
+#dx-ui-app .dxui-pages__findings ul {
+	margin: 0;
+	padding-left: 18px;
+	list-style: disc;
+}
+
+#dx-ui-app .dxui-pages__findings li + li {
+	margin-top: 4px;
+}
+
 #dx-ui-app .dxui-pages__actions,
 #dx-ui-app .dxui-history__actions {
 	width: 120px;

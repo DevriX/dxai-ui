@@ -1,4 +1,4 @@
-// What the end of an import says about the page it saved (importFlow.js: auditFindings(), summaryProblems(), brandLine();
+// What the end of an import says about the pages it saved (importFlow.js: auditFindings(), pageAudits(), summaryProblems(), brandLine();
 // ImportSummary.js, TransferResult.js).
 //
 //   node bin/verify-import-summary.mjs
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditFindings, brandApplyUrl, brandLine, summaryCounts, summaryProblems } from '../assets/src/admin/importFlow.js';
+import { auditFindings, brandApplyUrl, brandLine, findingLinkLabel, homeFindingLink, mergeAudits, pageAudits, summaryCounts, summaryProblems } from '../assets/src/admin/importFlow.js';
 
 let fail = 0;
 let pass = 0;
@@ -96,6 +96,30 @@ ok( 'the summary shows the pages it updated apart from those it created', /count
 const progress = fs.readFileSync( path.join( here, '../assets/src/admin/components/ImportProgress.js' ), 'utf8' );
 // The crawl's progress has `updated` already: when the job last moved, a time (Crawl_Job::progress()).
 ok( 'the crawl\'s progress reads its count of updated pages, not the time it last moved', /p\.pages_updated/.test( progress ) && /p\.pages_updated/.test( wizard ) && ! /\bp\.updated\b/.test( progress ) && ! /\bp\.updated\b/.test( wizard ) );
+
+// The import's other pages: a whole site's import said only what the checks found on its Home. The save and the crawl answer with
+// the others' (`audits`, Converter_Controller::page_audits()), and the screen lists them a page each, with where each is fixed.
+console.log( '\nThe checks of the import\'s other pages' );
+const code = { check: 'no-leaked-source', detail: 'Component source…', where: 'page', fix: 'Open the page in the editor and delete the code it shows as text.', link: 'post.php?post=31&action=edit' };
+const row = ( id, findings, title = 'About' ) => ( { id, title, edit: 'post.php?post=' + id + '&action=edit', view: '/?page_id=' + id, checks: { found: findings.length, findings } } );
+const whole = ( audits, extra = {} ) => ( { page: { id: 12 }, audit: passed, audits, ...extra } );
+ok( 'a page of the import the checks found something on is listed, with its title, links and findings', JSON.stringify( pageAudits( whole( [ row( 31, [ code ] ) ] ) ) ) === JSON.stringify( [ { id: 31, title: 'About', edit: 'post.php?post=31&action=edit', view: '/?page_id=31', findings: [ code ] } ] ) );
+ok( '…and the import has something to look at, though its Home passed', summaryProblems( whole( [ row( 31, [ code ] ) ] ), { report, outcome: clean } ) === true && summaryProblems( whole( [] ), { report, outcome: clean } ) === false );
+ok( 'the Home is not listed again among them, nor a page twice, nor one with nothing found', pageAudits( whole( [ row( 12, [ code ] ), row( 31, [ code ] ), row( 31, [ code ] ), row( 32, [] ), row( 0, [ code ] ) ] ) ).map( ( r ) => r.id ).join() === '31' );
+ok( 'an older server that sends none, or something else: nothing', pageAudits( whole( undefined ) ).length === 0 && pageAudits( whole( 'x' ) ).length === 0 && pageAudits( whole( [ null, { id: 4 }, { id: 5, checks: { findings: 'x' } } ] ) ).length === 0 && pageAudits( null ).length === 0 );
+ok( 'the crawl\'s are added to the save\'s, the save\'s first', mergeAudits( [ row( 31, [ code ] ) ], [ row( 40, [ code ] ) ] ).map( ( r ) => r.id ).join() === '31,40' && mergeAudits( undefined, [ row( 40, [ code ] ) ] ).length === 1 && mergeAudits( [ row( 31, [ code ] ) ], undefined ).length === 1 );
+ok( 'the wizard adds them when the crawl ends', /audits: mergeAudits\( base\.audits, r\.audits \)/.test( wizard ) );
+ok( 'the summary lists them, a page each, with its findings', /const others = pageAudits\( saved \)/.test( summary ) && /others\.map\(/.test( summary ) && /<CheckFinding finding=\{ finding \} link=\{ finding\.link/.test( summary ) );
+
+console.log( '\nWhere a finding of the Home is fixed' );
+const home = { page: { id: 12, edit: 'post.php?post=12&action=edit', edit_header: 'site-editor.php?postId=t//dxui-header-a', edit_footer: 'widgets.php' } };
+ok( 'one in the page\'s content: the page in the editor', homeFindingLink( { check: 'image-sources', where: 'page' }, home ) === 'post.php?post=12&action=edit' && homeFindingLink( { check: 'image-sources' }, home ) === 'post.php?post=12&action=edit' );
+ok( 'one in the header: where the header is edited', homeFindingLink( { check: 'image-sources', where: 'header' }, home ) === 'site-editor.php?postId=t//dxui-header-a' );
+ok( '…but not Appearance › Menus, where no picture or text of the header is', homeFindingLink( { check: 'image-sources', where: 'header' }, { page: { ...home.page, edit_header: 'nav-menus.php' } } ) === '' );
+ok( 'one in the footer: where the footer is edited (Widgets for the site\'s footer)', homeFindingLink( { check: 'image-sources', where: 'footer' }, home ) === 'widgets.php' );
+ok( 'one a tab of the design fixes, or about the page itself: none', homeFindingLink( { check: 'editability', where: 'page' }, home ) === '' && homeFindingLink( { check: 'page' }, home ) === '' && homeFindingLink( null, home ) === '' && homeFindingLink( { check: 'stylesheet' }, {} ) === '' );
+ok( 'the link says where it leads', findingLinkLabel( { where: 'header' } ) === 'Edit the header' && findingLinkLabel( { where: 'footer' } ) === 'Edit the footer' && findingLinkLabel( { where: 'page' } ) === 'Edit the page' && findingLinkLabel( {} ) === 'Edit the page' );
+ok( 'the Home\'s findings are shown with it', /<CheckFinding finding=\{ finding \} link=\{ homeFindingLink\( finding, saved \) \}/.test( summary ) );
 
 console.log( `\n${ pass } passed, ${ fail } failed` );
 process.exit( fail > 0 ? 1 : 0 );

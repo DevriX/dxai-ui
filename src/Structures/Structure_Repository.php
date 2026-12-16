@@ -918,6 +918,9 @@ final class Structure_Repository {
 						update_post_meta( $audit_id, Import_Audit::META, $audit );
 						if ( $audit_id === $page_id ) {
 							$run['created']['audit'] = $audit;
+						} elseif ( (array) ( $audit['findings'] ?? array() ) !== array() ) {
+							// The other pages the checks found something on, so the end of the import can say which (the Home's is `audit`).
+							$run['created']['checked_pages'][] = $audit_id;
 						}
 					}
 					$tail['at'] = (int) $tail['at'] + 1;
@@ -2328,8 +2331,13 @@ final class Structure_Repository {
 		\DX_UI\Media\Font_Host::after_import( $page_id );
 
 		$auditor = new Import_Audit();
+		$checked = array();
 		foreach ( $crawled as $audit_id ) {
-			update_post_meta( $audit_id, Import_Audit::META, $auditor->page( $audit_id ) );
+			$audit = $auditor->page( $audit_id );
+			update_post_meta( $audit_id, Import_Audit::META, $audit );
+			if ( $audit['findings'] !== array() ) {
+				$checked[] = (int) $audit_id;
+			}
 		}
 
 		// Nothing needs the parts the blocks replaced any more (install_chrome()).
@@ -2345,6 +2353,8 @@ final class Structure_Repository {
 			'restyle_engine' => (string) ( $created['restyle_engine'] ?? '' ),
 			'navigation_ids' => $created['navigation_ids'],
 			'tokens'         => $tokens,
+			// The pages built from the old site the checks found something on, so the end of the import can say which.
+			'checked_pages'  => $checked,
 		);
 		if ( $chrome_out !== array() ) {
 			// The wizard's done screen reads it as it reads the save's.

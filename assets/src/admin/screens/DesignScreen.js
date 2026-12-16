@@ -1,4 +1,4 @@
-import { useEffect, useState } from '@wordpress/element';
+import { Fragment, useEffect, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import { Button, Notice, Spinner } from '@wordpress/components';
@@ -11,6 +11,7 @@ import ThemeColors from '../components/ThemeColors';
 import NativeBlocks from '../components/NativeBlocks';
 import CopyPrompt from '../components/CopyPrompt';
 import Speed from '../components/Speed';
+import CheckFinding from '../components/CheckFinding';
 import TransferImport from '../components/TransferImport';
 import { loadTransferInfo } from '../components/TransferExport';
 import { confirmRestore } from '../components/Collections';
@@ -86,18 +87,52 @@ function WhatsNext( { id, items } ) {
 
 const PAGES_SHOWN = 10;
 
-function PagesList( { items } ) {
+/** What the import checks found on a page (Design_Status::checks()), in its row: not checked, nothing, or how many to fix. */
+function ChecksCell( { checks, open, onToggle } ) {
+	if ( ! checks ) {
+		return <span className="dxui-muted">{ __( 'Not checked', 'dx-ui' ) }</span>;
+	}
+	const changed = checks.changed ? <span className="dxui-muted"> { __( '(changed since)', 'dx-ui' ) }</span> : null;
+	if ( ! checks.found ) {
+		return <>{ __( 'Nothing found', 'dx-ui' ) }{ changed }</>;
+	}
+	return (
+		<>
+			<Button variant="link" isDestructive aria-expanded={ open } onClick={ onToggle }>
+				{ /* translators: %d: number of problems. */ sprintf( _n( '%d to fix', '%d to fix', checks.found, 'dx-ui' ), checks.found ) }
+			</Button>
+			{ changed }
+		</>
+	);
+}
+
+function PagesList( { id, items, onChecked } ) {
 	const [ all, setAll ] = useState( false );
+	const [ open, setOpen ] = useState( {} );
+	const [ busy, setBusy ] = useState( false );
+	const [ failed, setFailed ] = useState( '' );
 	if ( ! items || ! items.length ) {
 		return null;
 	}
-	const shown = all || items.length <= PAGES_SHOWN + 2 ? items : items.slice( 0, PAGES_SHOWN );
+	// A page with something to fix is shown even when the list is cut short.
+	const shown = all || items.length <= PAGES_SHOWN + 2 ? items : items.filter( ( p, i ) => i < PAGES_SHOWN || ( p.checks && p.checks.found > 0 ) );
+	const checked = items.some( ( p ) => p.checks );
+	const toggle = ( pageId ) => setOpen( ( o ) => ( { ...o, [ pageId ]: ! o[ pageId ] } ) );
+	// The import checks, once more, on every page they checked: what they find now replaces what they found.
+	function checkAgain() {
+		setBusy( true );
+		setFailed( '' );
+		apiFetch( { path: '/dx-ui/v1/design/' + id + '/checks', method: 'POST' } )
+			.then( onChecked )
+			.catch( ( e ) => setFailed( e.message || __( 'The pages could not be checked again.', 'dx-ui' ) ) )
+			.finally( () => setBusy( false ) );
+	}
 	return (
 		<section className="dxui-section dxui-pages">
 			<div className="dxui-section-head">
 				<div>
 					<h3>{ __( 'Pages of this design', 'dx-ui' ) }</h3>
-					<p className="dxui-muted">{ __( 'The Home and every page made for it, whichever way it was made.', 'dx-ui' ) }</p>
+					<p className="dxui-muted">{ __( 'The Home and every page made for it, whichever way it was made. The import checks look at the pages an import writes.', 'dx-ui' ) }</p>
 				</div>
 				<span className="dxui-pill">{ items.length }</span>
 			</div>
@@ -107,21 +142,38 @@ function PagesList( { items } ) {
 						<th scope="col">{ __( 'Page', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__kind">{ __( 'Made', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__status">{ __( 'Status', 'dx-ui' ) }</th>
+						<th scope="col" className="dxui-pages__checks">{ __( 'Checks', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__actions">{ __( 'Actions', 'dx-ui' ) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					{ shown.map( ( p ) => (
-						<tr key={ p.id }>
-							<td><strong>{ p.title || __( '(no title)', 'dx-ui' ) }</strong></td>
-							<td className="dxui-pages__kind">{ KINDS[ p.kind ] || p.kind }</td>
-							<td className="dxui-pages__status">{ p.status }</td>
-							<td className="dxui-pages__actions">
-								{ p.url && <a href={ p.url } target="_blank" rel="noreferrer">{ __( 'View', 'dx-ui' ) }</a> }
-								{ p.url && p.edit && ' · ' }
-								{ p.edit && <a href={ p.edit }>{ __( 'Edit', 'dx-ui' ) }</a> }
-							</td>
-						</tr>
+						<Fragment key={ p.id }>
+							<tr>
+								<td><strong>{ p.title || __( '(no title)', 'dx-ui' ) }</strong></td>
+								<td className="dxui-pages__kind">{ KINDS[ p.kind ] || p.kind }</td>
+								<td className="dxui-pages__status">{ p.status }</td>
+								<td className="dxui-pages__checks"><ChecksCell checks={ p.checks } open={ Boolean( open[ p.id ] ) } onToggle={ () => toggle( p.id ) } /></td>
+								<td className="dxui-pages__actions">
+									{ p.url && <a href={ p.url } target="_blank" rel="noreferrer">{ __( 'View', 'dx-ui' ) }</a> }
+									{ p.url && p.edit && ' · ' }
+									{ p.edit && <a href={ p.edit }>{ __( 'Edit', 'dx-ui' ) }</a> }
+								</td>
+							</tr>
+							{ open[ p.id ] && p.checks && p.checks.found > 0 && Array.isArray( p.checks.findings ) && p.checks.findings.length > 0 && (
+								<tr className="dxui-pages__findings">
+									<td colSpan={ 5 }>
+										<ul>
+											{ p.checks.findings.map( ( f, i ) => (
+												<li key={ ( f.check || '' ) + i }>
+													<CheckFinding finding={ f } link={ f.link || '' } tabLink={ f.tab ? designHash( id, f.tab ) : '' } />
+												</li>
+											) ) }
+										</ul>
+									</td>
+								</tr>
+							) }
+						</Fragment>
 					) ) }
 				</tbody>
 			</table>
@@ -132,6 +184,15 @@ function PagesList( { items } ) {
 					</Button>
 				</p>
 			) }
+			{ checked && (
+				<div className="dxui-actions">
+					<Button variant="secondary" onClick={ checkAgain } isBusy={ busy } disabled={ busy }>
+						{ __( 'Check again', 'dx-ui' ) }
+					</Button>
+					<span className="dxui-muted">{ __( 'Checks the pages again as they are now, for example after a fix.', 'dx-ui' ) }</span>
+				</div>
+			) }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 		</section>
 	);
 }
@@ -348,7 +409,7 @@ export default function DesignScreen( { id, tab } ) {
 				) }
 				{ tab === 'pages' && (
 					<>
-						<PagesList items={ s.items } />
+						<PagesList id={ id } items={ s.items } onChecked={ setData } />
 						<SitePages design={ id } />
 						<TeamPages design={ id } />
 					</>

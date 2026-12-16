@@ -12,6 +12,7 @@ import { MenuPagesRun, QuickDrop, QuickPlan, SiteReview, holdNewPages } from './
 import { postForm } from '../upload';
 import {
 	buildOnce,
+	mergeAudits,
 	CHROME_INFO_KEYS,
 	chromeCopy,
 	chromeFacts,
@@ -1499,6 +1500,8 @@ export default function ConvertWizard() {
 			crawl_errors: r.crawl_errors || [],
 			pages_restyled: r.pages_restyled || 0,
 			restyle_engine: r.restyle_engine || base.restyle_engine || '',
+			// What the checks found on the pages built from the old site, after what they found on the save's own.
+			audits: mergeAudits( base.audits, r.audits ),
 		};
 		// The finishing pass rebuilds the menus with the new pages; when it
 		// reports them, that report is the one that stands.

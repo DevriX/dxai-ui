@@ -187,7 +187,7 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1538` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1541` — value and arguments: `$holders`, `$record`, `$page_id`
 
 ### dx_ui_form_limits
 
@@ -247,7 +247,7 @@ srcset and sizes.
 Seconds one round of an import in rounds adds files for: 20, a third of WP Engine's 60-second limit, like the steps of a
 page package's import (Transfer\Page_Import::step_budget()). Filterable: `dx_ui_import_round_seconds`.
 
-- `src/API/Converter_Controller.php:1101` — value and arguments: `20.0`
+- `src/API/Converter_Controller.php:1131` — value and arguments: `20.0`
 
 ### dx_ui_inline_styles
 
@@ -433,7 +433,7 @@ design's History offers to restore. At least 1. A host short of database space c
 @param int $kept    5 by default.
 @param int $page_id The design's Home.
 
-- `src/Structures/Structure_Repository.php:2987` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+- `src/Structures/Structure_Repository.php:2997` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
 
 ### dx_ui_style_rules_markup
 

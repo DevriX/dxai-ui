@@ -28,10 +28,17 @@ final class Import_Audit {
 	/** Source-code shapes that must never reach rendered copy. */
 	private const LEAKED_SOURCE = '/(?:const\s+\w+\s*[:=]|=>\s*\{|\breturn\s*\(\s*<|\bimport\s+\w+\s+from\b|useState\(|className=\{)/';
 
+	/** Where on a page a finding is: its own content, or the header or the footer it is drawn with. */
+	public const WHERE = array( 'page', 'header', 'footer' );
+
 	/**
 	 * Audit one generated page and everything it pulls in.
 	 *
-	 * @return array{ok:bool, checked:int, findings:array<int, array{check:string, detail:string}>, note:string}
+	 * A finding says what is wrong (`check`, a stable code, and `detail`), where (`where`: the page's own content, or the header or
+	 * the footer it is drawn with) and what to do about it (`fix`, fix()); an image with no source also shows the first such tag
+	 * (`snippet`). `checked_at` is when the page was checked.
+	 *
+	 * @return array{ok:bool, checked:int, findings:array<int, array<string, string>>, notices:array<int, array<string, string>>, note:string, checked_at:string}
 	 */
 	public function page( int $page_id ): array {
 		$post = get_post( $page_id );
@@ -40,23 +47,47 @@ final class Import_Audit {
 		}
 
 		$markup = (string) $post->post_content;
-		// The page's content holds its body sections; the header and footer it is drawn with are read too (Page_Chrome::as_read()).
-		$around = \DX_UI\Chrome\Page_Chrome::as_read( $page_id, $markup );
-		$parts  = $this->template_parts( $markup . $around['markup'] );
-		$whole  = $markup . $around['markup'];
-		foreach ( $parts as $slug => $content ) {
-			if ( null === $content ) {
-				continue;
+		/*
+		 * The page's content holds its body sections; the header and footer it is drawn with are read too, each on its own, so a
+		 * finding can say which of them it is in: Page_Chrome::as_read() is these two read together. A template part is read
+		 * once, with the first of them that names it.
+		 */
+		$areas   = \DX_UI\Chrome\Page_Chrome::areas_read( $page_id, $markup );
+		$regions = array(
+			'page' => array(
+				'markup'   => $markup,
+				'rendered' => '',
+			),
+		);
+		foreach ( array( 'header', 'footer' ) as $area ) {
+			$regions[ $area ] = \DX_UI\Chrome\Page_Chrome::readable( array( $area => $areas[ $area ] ), $page_id );
+		}
+		$parts = array();
+		$named = array();
+		$read  = array();
+		$whole = '';
+		foreach ( $regions as $where => $region ) {
+			$text = (string) $region['markup'];
+			foreach ( $this->template_parts( (string) $region['markup'] ) as $slug => $content ) {
+				if ( array_key_exists( $slug, $parts ) ) {
+					continue;
+				}
+				$parts[ $slug ] = $content;
+				$named[ $slug ] = $where;
+				if ( null !== $content ) {
+					$text .= "\n" . $content;
+				}
 			}
-			$whole .= "\n" . $content;
+			$whole          .= $text;
+			$read[ $where ] = $text . (string) $region['rendered'];
 		}
 
 		$findings = array_merge(
 			$this->check_not_empty( $markup ),
 			$this->check_blocks( $whole ),
-			$this->check_parts( $parts ),
-			$this->check_images( $whole . $around['rendered'] ),
-			$this->check_leaked_source( $whole . $around['rendered'] ),
+			$this->check_parts( $parts, $named ),
+			$this->in_each( $read, array( $this, 'check_images' ) ),
+			$this->in_each( $read, array( $this, 'check_leaked_source' ) ),
 			$this->check_stylesheet( $page_id ),
 			$this->check_fonts( $page_id )
 		);
@@ -88,18 +119,144 @@ final class Import_Audit {
 	}
 
 	/**
-	 * @param array<int, array{check:string, detail:string}> $findings
-	 * @param array<int, array{check:string, detail:string}> $notices
-	 * @return array{ok:bool, checked:int, findings:array<int, array{check:string, detail:string}>, notices:array<int, array{check:string, detail:string}>, note:string}
+	 * @param array<int, array<string, string>> $findings
+	 * @param array<int, array<string, string>> $notices
+	 * @return array{ok:bool, checked:int, findings:array<int, array<string, string>>, notices:array<int, array<string, string>>, note:string, checked_at:string}
 	 */
 	private function result( array $findings, int $checked, array $notices = array() ): array {
+		$explained = array();
+		foreach ( $findings as $finding ) {
+			$where       = in_array( $finding['where'] ?? '', self::WHERE, true ) ? (string) $finding['where'] : 'page';
+			$explained[] = array_merge(
+				$finding,
+				array(
+					'where' => $where,
+					'fix'   => self::fix( (string) $finding['check'], $where ),
+				)
+			);
+		}
+
 		return array(
-			'ok'       => $findings === array(),
-			'checked'  => $checked,
-			'findings' => array_values( $findings ),
-			'notices'  => array_values( $notices ),
-			'note'     => __( 'Geometry, editor block validity and page behaviour are not covered here — run bin/verify-import.cjs for those.', 'dx-ui' ),
+			'ok'         => $findings === array(),
+			'checked'    => $checked,
+			'findings'   => $explained,
+			'notices'    => array_values( $notices ),
+			'note'       => __( 'Geometry, editor block validity and page behaviour are not covered here — run bin/verify-import.cjs for those.', 'dx-ui' ),
+			'checked_at' => gmdate( 'c' ),
 		);
+	}
+
+	/**
+	 * What to do about a finding, in a sentence a person can act on: where it is fixed, and how.
+	 *
+	 * @param string $check A finding's `check`.
+	 * @param string $where Where it is: 'page', 'header' or 'footer'.
+	 */
+	public static function fix( string $check, string $where = 'page' ): string {
+		$header = 'header' === $where;
+		$footer = 'footer' === $where;
+		switch ( $check ) {
+			case 'page':
+				return __( 'The page is gone: nothing to fix on it.', 'dx-ui' );
+			case 'not-empty':
+				return __( 'Nothing of the design reached this page. Import the design again, or build the page in the editor.', 'dx-ui' );
+			case 'blocks-registered':
+				return __( 'Turn on the plugin those blocks come from, or replace them in the editor.', 'dx-ui' );
+			case 'blocks-parse':
+				return __( 'Open the page in the editor and look at what it shows as Classic or invalid blocks, or import the design again.', 'dx-ui' );
+			case 'template-parts':
+				if ( $header ) {
+					return __( 'The header the page names is not there for this theme. Import the design again with its header, or choose another header for the page.', 'dx-ui' );
+				}
+				if ( $footer ) {
+					return __( 'The footer the page names is not there for this theme. Import the design again with its footer, or choose another footer for the page.', 'dx-ui' );
+				}
+
+				return __( 'A template part the page names is not there for this theme. Import the design again, or remove it from the page in the editor.', 'dx-ui' );
+			case 'image-sources':
+				if ( $header ) {
+					return __( 'Edit the header and choose a picture for the image that has none.', 'dx-ui' );
+				}
+				if ( $footer ) {
+					return __( 'Edit the footer and choose a picture for the image that has none.', 'dx-ui' );
+				}
+
+				return __( 'Open the page in the editor and choose a picture for the image that has none.', 'dx-ui' );
+			case 'no-leaked-source':
+				if ( $header ) {
+					return __( 'Edit the header and delete the code it shows as text.', 'dx-ui' );
+				}
+				if ( $footer ) {
+					return __( 'Edit the footer and delete the code it shows as text.', 'dx-ui' );
+				}
+
+				return __( 'Open the page in the editor and delete the code it shows as text.', 'dx-ui' );
+			case 'stylesheet':
+				return __( 'Import the design again: the page’s styles were not written, so it shows without them.', 'dx-ui' );
+			case 'stylesheet-at-rules':
+				return __( 'Import the design again with this version of the plugin; until then those rules of the design do nothing.', 'dx-ui' );
+			case 'fonts-once':
+				return __( 'Import the design again; if it stays, the design names that font in two places.', 'dx-ui' );
+			case 'editability':
+				return __( 'Apply native blocks on the design’s Blocks tab, or rebuild those sections with blocks in the editor.', 'dx-ui' );
+		}
+
+		return '';
+	}
+
+	/**
+	 * What the import checks found on a page when they last checked it (META), as page() answers, or null when they never did: a
+	 * page an import did not write, or one written before the checks were kept. A finding kept before findings said where they
+	 * are, and what to do, is read as one on the page itself, with what to do about it.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public static function stored( int $page_id ): ?array {
+		$audit = get_post_meta( $page_id, self::META, true );
+		if ( ! is_array( $audit ) || ! is_array( $audit['findings'] ?? null ) ) {
+			return null;
+		}
+		$findings = array();
+		foreach ( $audit['findings'] as $finding ) {
+			if ( ! is_array( $finding ) || ! is_string( $finding['check'] ?? null ) ) {
+				continue;
+			}
+			$where      = in_array( $finding['where'] ?? '', self::WHERE, true ) ? (string) $finding['where'] : 'page';
+			$findings[] = array_merge(
+				array_map( 'strval', array_filter( $finding, 'is_scalar' ) ),
+				array(
+					'where' => $where,
+					'fix'   => self::fix( (string) $finding['check'], $where ),
+				)
+			);
+		}
+		$audit['findings']   = $findings;
+		$audit['notices']    = is_array( $audit['notices'] ?? null ) ? array_values( $audit['notices'] ) : array();
+		$audit['ok']         = $findings === array();
+		$audit['checked_at'] = is_string( $audit['checked_at'] ?? null ) ? $audit['checked_at'] : '';
+
+		return $audit;
+	}
+
+	/**
+	 * A check run on the page's content, its header and its footer apart, each finding saying which of them it is in.
+	 *
+	 * @param array<string, string> $read  'page' / 'header' / 'footer' => what is read there.
+	 * @param callable             $check A check_*() that takes the text it reads.
+	 * @return array<int, array<string, string>>
+	 */
+	private function in_each( array $read, callable $check ): array {
+		$out = array();
+		foreach ( $read as $where => $text ) {
+			if ( '' === trim( $text ) ) {
+				continue;
+			}
+			foreach ( $check( $text ) as $finding ) {
+				$out[] = array_merge( $finding, array( 'where' => $where ) );
+			}
+		}
+
+		return $out;
 	}
 
 	/**
@@ -356,13 +513,16 @@ final class Import_Audit {
 
 	/**
 	 * @param array<string, string|null> $parts
-	 * @return array<int, array{check:string, detail:string}>
+	 * @param array<string, string>      $named Each part's slug => where the page names it ('page', 'header', 'footer').
+	 * @return array<int, array<string, string>>
 	 */
-	private function check_parts( array $parts ): array {
+	private function check_parts( array $parts, array $named = array() ): array {
 		$missing = array();
+		$where   = array();
 		foreach ( $parts as $slug => $content ) {
 			if ( null === $content ) {
 				$missing[] = $slug;
+				$where[ (string) ( $named[ $slug ] ?? 'page' ) ] = true;
 			}
 		}
 		if ( $missing === array() ) {
@@ -377,6 +537,8 @@ final class Import_Audit {
 					__( 'The page references template part(s) that do not exist: %s.', 'dx-ui' ),
 					implode( ', ', $missing )
 				),
+				// The header or the footer when that is the only place the missing parts are named, else the page.
+				'where'  => count( $where ) === 1 ? (string) array_key_first( $where ) : 'page',
 			),
 		);
 	}
@@ -390,9 +552,11 @@ final class Import_Audit {
 		}
 
 		$empty = 0;
+		$first = '';
 		foreach ( $matches[0] as $tag ) {
 			if ( ! preg_match( '/\bsrc\s*=\s*("|\')(.*?)\1/i', $tag, $src ) || trim( $src[2] ) === '' ) {
 				++$empty;
+				$first = '' === $first ? $tag : $first;
 			}
 		}
 		if ( $empty === 0 ) {
@@ -413,6 +577,8 @@ final class Import_Audit {
 					__( '%d image(s) have no source — an asset import did not resolve.', 'dx-ui' ),
 					$empty
 				),
+				// The first of them as it is written, so it can be found: its alt text and classes say which one it is.
+				'snippet' => mb_substr( (string) preg_replace( '/\s+/', ' ', $first ), 0, 200 ),
 			),
 		);
 	}

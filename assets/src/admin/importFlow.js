@@ -1323,6 +1323,87 @@ export function auditFindings( saved ) {
 }
 
 /**
+ * The import's other pages the checks found something on, a page each (the
+ * save's and the crawl's `audits`: Converter_Controller::page_audits()): a
+ * whole site's import said only what was found on its Home. The Home is left
+ * out (auditFindings() has it), and so is a page listed twice.
+ *
+ * @param {Object} saved The save response, merged with the crawl.
+ * @return {Array<{id:number, title:string, edit:string, view:string, findings:Array<Object>}>} One row a page.
+ */
+export function pageAudits( saved ) {
+	const home = Number( saved?.page?.id ) || 0;
+	const seen = new Set();
+	const out = [];
+	( Array.isArray( saved?.audits ) ? saved.audits : [] ).forEach( ( row ) => {
+		const id = Number( row?.id ) || 0;
+		const findings = Array.isArray( row?.checks?.findings ) ? row.checks.findings.filter( ( f ) => f && ( f.check || f.detail ) ) : [];
+		if ( id < 1 || id === home || seen.has( id ) || findings.length === 0 ) {
+			return;
+		}
+		seen.add( id );
+		out.push( { id, title: row.title || '', edit: row.edit || '', view: row.view || '', findings } );
+	} );
+	return out;
+}
+
+/**
+ * Where a finding of the Home's checks is fixed (the save's `audit`, which
+ * names no link): the page's editor for one in its own content, the header's
+ * or the footer's for one there (`page.edit_header` / `edit_footer`), but not
+ * Appearance › Menus, where no picture or text of the header is. A finding a
+ * tab of the design fixes (`editability`: the Blocks tab) and one about the
+ * whole import have none.
+ *
+ * @param {Object} finding A finding: check, where.
+ * @param {Object} saved   The save response.
+ * @return {string} A URL, or ''.
+ */
+export function homeFindingLink( finding, saved ) {
+	const page = saved?.page || {};
+	const where = finding?.where || 'page';
+	if ( ! finding || finding.check === 'editability' || finding.check === 'page' ) {
+		return '';
+	}
+	if ( where === 'header' ) {
+		return page.edit_header && ! /nav-menus\.php/.test( page.edit_header ) ? page.edit_header : '';
+	}
+	if ( where === 'footer' ) {
+		return page.edit_footer || '';
+	}
+	return page.edit || '';
+}
+
+/**
+ * The words of a finding's link: where it leads.
+ *
+ * @param {Object} finding A finding: where.
+ * @return {string} The link's words.
+ */
+export function findingLinkLabel( finding ) {
+	const where = finding?.where || 'page';
+	if ( where === 'header' ) {
+		return __( 'Edit the header', 'dx-ui' );
+	}
+	if ( where === 'footer' ) {
+		return __( 'Edit the footer', 'dx-ui' );
+	}
+	return __( 'Edit the page', 'dx-ui' );
+}
+
+/**
+ * The save's `audits` and a crawl's, as one list: the crawl's finishing pass
+ * checks the pages it built from the old site, after the save checked its own.
+ *
+ * @param {Array} base  The save's `audits`.
+ * @param {Array} crawl The crawl result's `audits`.
+ * @return {Array} Both, the save's first.
+ */
+export function mergeAudits( base, crawl ) {
+	return [ ...( Array.isArray( base ) ? base : [] ), ...( Array.isArray( crawl ) ? crawl : [] ) ];
+}
+
+/**
  * Whether the end of an import has something to look at. A finding of the
  * import checks is one: the screen said "It is in WordPress" in green over a
  * page whose header had lost its logo, with the finding in a closed Details.
@@ -1334,7 +1415,7 @@ export function summaryProblems( saved, { crawlStopped, report, outcome } = {} )
 	const r = report || {};
 	const o = outcome || {};
 	const part = ( p ) => Boolean( o[ p ] && ( o[ p ].refused || o[ p ].differs ) );
-	return summaryCounts( saved ).errors > 0 || auditFindings( saved ).length > 0 || Boolean( crawlStopped ) ||
+	return summaryCounts( saved ).errors > 0 || auditFindings( saved ).length > 0 || pageAudits( saved ).length > 0 || Boolean( crawlStopped ) ||
 		Boolean( r.menusError ) || Boolean( r.widgetsError ) || part( 'header' ) || part( 'footer' );
 }
 

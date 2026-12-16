@@ -22,10 +22,12 @@ use DX_UI\Structures\Design_Attach;
  * GET  /design/{id}/next       what to do next with the design (Design_Status::next()), with its status.
  * POST /design/{id}            rebuild: build the document again from the design's conversion snapshot (Document_Store::rebuild()),
  *                              for a design imported before documents were kept or whose document was lost.
+ * POST /design/{id}/checks     check the design's pages again (Design_Status::check_again()): each page the import checks checked,
+ *                              with what they find kept on it; answers as /next does, and the ids of the pages checked.
  *
  * The reads are for someone who manages the site (manage_options): the document holds no markup, no CSS and no script of the
- * design, only its facts (docs/PLAN-ARCHITECTURE.md, section 4). The rebuild writes the design's Home, so it asks what the import
- * routes ask (Converter_Controller::publish_permissions()). 404 for a page that is no design's or a design that has no document.
+ * design, only its facts (docs/PLAN-ARCHITECTURE.md, section 4). The rebuild and the checks write the design's pages, so they ask
+ * what the import routes ask (Converter_Controller::publish_permissions()). 404 for a page that is no design's or a design that has no document.
  */
 final class Design_Controller {
 
@@ -89,6 +91,25 @@ final class Design_Controller {
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'next' ),
 					'permission_callback' => array( $this, 'permissions' ),
+					'args'                => array(
+						'id' => array(
+							'type'     => 'integer',
+							'required' => true,
+							'minimum'  => 1,
+						),
+					),
+				),
+			)
+		);
+		// Check the design's pages again (Design_Status::check_again()) and answer as /next does, with what the checks found now.
+		register_rest_route(
+			DX_UI_REST_NAMESPACE,
+			'/design/(?P<id>\d+)/checks',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( $this, 'check_again' ),
+					'permission_callback' => array( $this, 'write_permissions' ),
 					'args'                => array(
 						'id' => array(
 							'type'     => 'integer',
@@ -234,6 +255,20 @@ final class Design_Controller {
 				'status' => Design_Status::of( $home, true ),
 			)
 		);
+	}
+
+	public function check_again( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+		$home = Document_Store::home_of( (int) $request->get_param( 'id' ) );
+		if ( $home < 1 ) {
+			return new \WP_Error( 'dx_ui_no_design', __( 'No design has a page with this id.', 'dx-ui' ), array( 'status' => 404 ) );
+		}
+		$checked = Design_Status::check_again( $home );
+		$answer  = $this->next( $request );
+		if ( $answer instanceof \WP_REST_Response ) {
+			$answer->set_data( (array) $answer->get_data() + array( 'checked' => $checked ) );
+		}
+
+		return $answer;
 	}
 
 	public function run( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {

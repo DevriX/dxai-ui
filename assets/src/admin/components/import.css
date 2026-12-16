@@ -1081,6 +1081,11 @@
 	margin-top: 4px;
 }
 
+/* One finding (CheckFinding): the tag it is about may be long and has no spaces to break at. */
+#dx-ui-app .dxui-check-finding__snippet {
+	overflow-wrap: anywhere;
+}
+
 #dx-ui-app .dxui-done__actions {
 	justify-content: center;
 }
