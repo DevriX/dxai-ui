@@ -181,9 +181,8 @@ final class Source_Compiler {
 		 * header and the forms with them.
 		 */
 		$blog_native = $this->policy->is_dynamic( array(), 'blog' );
-		$seeded      = array();
 		if ( $blog_native ) {
-			$structures = $this->hydrate_blog_structures( $structures, $page_title, $seeded );
+			$structures = $this->hydrate_blog_structures( $structures );
 		}
 		// Always assemble from native blocks (header/nav/footer/hero/…). Never
 		// ship a single-page <!-- wp:html --> fidelity blob.
@@ -217,7 +216,7 @@ final class Source_Compiler {
 			$page_structures = is_array( $page['structures'] ?? null ) ? $page['structures'] : array();
 			$page_structures = $rewriter->rewrite_all( $page_structures );
 			if ( $blog_native ) {
-				$page_structures = $this->hydrate_blog_structures( $page_structures, (string) ( $page['block_title'] ?? $page_title ), $seeded );
+				$page_structures = $this->hydrate_blog_structures( $page_structures );
 			}
 			$page_markup                              = $this->markup_from_structures( $page_structures );
 			$compiled_pages[ $i ]['structures']       = $page_structures;
@@ -252,7 +251,6 @@ final class Source_Compiler {
 			// connectors, which read it off the upload, and
 			// Structure_Repository::save(), which records it on each page.
 			'source_name'      => (string) ( $payload['source_name'] ?? '' ),
-			'seeded_posts'     => $seeded,
 			// Carried so the repository rewrites on the same terms the compiler
 			// already used, instead of re-reading the option and disagreeing.
 			'structure_mode'   => $this->policy->to_array(),
@@ -1372,28 +1370,29 @@ final class Source_Compiler {
 
 	/**
 	 * Related-article grids hydrate from source HTML (before/alongside blocks)
-	 * so card regexes still match and core/query is spliced as a real sibling.
+	 * so the cards are read as the design wrote them and core/query is spliced
+	 * as a real sibling. A section is taken for a list of articles by its
+	 * heading (Blog_Hydrator::HEADINGS); nothing is written to the site.
 	 *
 	 * @param array<int, array<string, mixed>> $structures
-	 * @param array<int, array<string, mixed>> $seeded     Receives the posts the Query Loops list.
 	 * @return array<int, array<string, mixed>>
 	 */
-	private function hydrate_blog_structures( array $structures, string $title, array &$seeded ): array {
-		$blog = new Blog_Hydrator();
+	private function hydrate_blog_structures( array $structures ): array {
+		$blog     = new Blog_Hydrator();
+		$headings = '/' . implode( '|', array_map( static fn( string $h ): string => preg_quote( $h, '/' ), Blog_Hydrator::HEADINGS ) ) . '/i';
 		foreach ( $structures as $i => $structure ) {
 			if ( ! is_array( $structure ) ) {
 				continue;
 			}
 			$src = (string) ( $structure['source_html'] ?? '' );
-			if ( $src === '' || ! preg_match( '/Related articles|Keep Reading|from our legal team|Latest from the blog/i', $src ) ) {
+			if ( $src === '' || ! preg_match( $headings, $src ) ) {
 				continue;
 			}
 			$wrapped  = "<!-- wp:html -->\n{$src}\n<!-- /wp:html -->";
-			$hydrated = $blog->hydrate( $wrapped, $title !== '' ? $title : (string) ( $structure['title'] ?? 'Blog' ) );
-			if ( $hydrated['markup'] !== $wrapped && str_contains( $hydrated['markup'], '<!-- wp:query' ) ) {
-				$structures[ $i ]['gutenberg_markup'] = $this->scrub_artifacts( $hydrated['markup'] );
+			$hydrated = $blog->hydrate( $wrapped );
+			if ( $hydrated !== $wrapped && str_contains( $hydrated, '<!-- wp:query' ) ) {
+				$structures[ $i ]['gutenberg_markup'] = $this->scrub_artifacts( $hydrated );
 				$structures[ $i ]['type']             = 'blog';
-				$seeded                               = array_merge( $seeded, $hydrated['seeded'] );
 			}
 		}
 
