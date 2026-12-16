@@ -40,6 +40,8 @@ function Row( { page, facts, engine, onChange } ) {
 	const [ shown, setShown ] = useState( false );
 	const [ prompt, setPrompt ] = useState( '' );
 	const [ busy, setBusy ] = useState( '' );
+	// While the words are written: which part of the page is being asked for, when it has more than one.
+	const [ progress, setProgress ] = useState( '' );
 	const [ error, setError ] = useState( '' );
 	const [ note, setNote ] = useState( '' );
 	const [ proposal, setProposal ] = useState( null );
@@ -95,7 +97,29 @@ function Row( { page, facts, engine, onChange } ) {
 		setBusy( 'generate' );
 		setError( '' );
 		setNote( '' );
-		call( 'generate' )
+		setProgress( '' );
+		// One request a part, so none waits for more than one answer; the parts are put together here.
+		const got = { blocks: [], flags: [], changed: 0 };
+		const ask = ( part ) =>
+			call( 'generate', { part } ).then( ( res ) => {
+				if ( part > 0 && res.fingerprint !== got.fingerprint ) {
+					throw new Error( __( 'The page changed while its words were being written. Write them again.', 'dx-ui' ) );
+				}
+				got.engine = res.engine;
+				got.fingerprint = res.fingerprint;
+				got.blocks = got.blocks.concat( res.blocks );
+				got.flags = [ ...new Set( got.flags.concat( res.flags ) ) ];
+				got.changed += res.changed;
+				if ( part + 1 < res.parts ) {
+					/* translators: 1: the part being written, 2: how many parts the page has. */
+					setProgress( sprintf( __( 'Writing part %1$d of %2$d…', 'dx-ui' ), part + 2, res.parts ) );
+
+					return ask( part + 1 );
+				}
+
+				return got;
+			} );
+		ask( 0 )
 			.then( ( res ) => {
 				setProposal( res );
 				const on = {};
@@ -107,7 +131,10 @@ function Row( { page, facts, engine, onChange } ) {
 				setPicked( on );
 			} )
 			.catch( ( e ) => setError( e.message ) )
-			.finally( () => setBusy( '' ) );
+			.finally( () => {
+				setBusy( '' );
+				setProgress( '' );
+			} );
 	}
 
 	function check( withAi ) {
@@ -195,7 +222,7 @@ function Row( { page, facts, engine, onChange } ) {
 					disabled={ !! busy || ! engine.ready || page.blocks === 0 }
 					title={ engine.ready ? undefined : engine.message }
 				>
-					{ busy === 'generate' ? __( 'Writing…', 'dx-ui' ) : __( 'Write with AI', 'dx-ui' ) }
+					{ busy === 'generate' ? progress || __( 'Writing…', 'dx-ui' ) : __( 'Write with AI', 'dx-ui' ) }
 				</Button>
 				<Button variant="tertiary" onClick={ () => check( false ) } isBusy={ busy === 'check' } disabled={ !! busy }>
 					{ __( 'Check the page', 'dx-ui' ) }
