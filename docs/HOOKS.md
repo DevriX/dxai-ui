@@ -665,12 +665,14 @@ room is the import refused for space.
 
 Remove import work folders left in the temp directory by a request that
 was killed before it could clean up (Zip_Extractor makes them there as
-`dx-ui-tmp-` plus 16 hex digits; the ones in uploads/dx-ui are removed
-per site above). Only this exact pattern, and only folders PHP may write,
-so another account's on a shared /tmp is left alone.
+`dx-ui-tmp-` plus 16 hex digits), and the folders of imports in steps that
+were left there (Import_Job, when uploads/dx-ui could not hold them:
+`dx-ui-job-` plus 32 hex digits). The ones in uploads/dx-ui are removed per
+site above. Only these exact patterns, and only folders PHP may write, so
+another account's on a shared /tmp is left alone.
 
 - `src/Connectors/Zip_Extractor.php:876` — value and arguments: `get_temp_dir()`
-- `uninstall.php:294` — value and arguments: `get_temp_dir()`
+- `uninstall.php:299` — value and arguments: `get_temp_dir()`
 
 ## Actions
 

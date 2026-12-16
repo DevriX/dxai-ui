@@ -18,9 +18,10 @@
  * so nothing from src/ is available: every name below is spelled out, and
  * each one is the value of the constant that owns it - Options::OPTION_KEY,
  * Part_Theme_Binding::OPTION, Style_Rules' site generation counter, Crawl_Job::PREFIX,
- * Crawl_Job::LOCK_PREFIX and Crawl_Job::CRON_HOOK, Logger::TRANSIENT,
- * Sideloader's `dx_ui_fetch_` keys and Form_Controller's `dx_ui_form_`
- * rate-limit keys.
+ * Crawl_Job::LOCK_PREFIX and Crawl_Job::CRON_HOOK, Team_Run::LOCK, Converter_Controller's
+ * `dx_ui_round_lock_` and Site_Address's lock, Logger::TRANSIENT,
+ * Sideloader's `dx_ui_fetch_` keys, Form_Controller's `dx_ui_form_`
+ * rate-limit keys, Github_Updater::CACHE and Import_Job's `dx-ui-job-` folders.
  *
  * @package DX_UI
  */
@@ -69,6 +70,8 @@ if ( is_multisite() ) {
 }
 
 dx_ui_remove_work_dirs();
+// The releases GitHub answered, kept for the network (a site transient), once.
+delete_site_transient( 'dx_ui_github_releases' );
 dx_ui_keep_runtime( $dx_ui_pages );
 
 /**
@@ -212,17 +215,12 @@ function dx_ui_uninstall_site(): bool {
 	dx_ui_delete_transients();
 
 	// Import work folders Zip_Extractor falls back to inside uploads/dx-ui
-	// (`tmp-` plus 8-32 letters or digits) are temporary; the rest of that
-	// folder is the pages' assets and stays.
+	// (`tmp-` plus 8-32 letters or digits), and the folders of imports in
+	// steps (Import_Job: `dx-ui-job-` plus 32 hex digits, the uploaded ZIP in
+	// it), are temporary; the rest of that folder is the pages' assets and stays.
 	$upload = wp_upload_dir( null, false );
-	if ( ! empty( $upload['basedir'] ) ) {
-		$assets = trailingslashit( $upload['basedir'] ) . 'dx-ui';
-		$names  = is_dir( $assets ) && ! is_link( $assets ) ? scandir( $assets ) : false;
-		foreach ( is_array( $names ) ? $names : array() as $name ) {
-			if ( preg_match( '/^tmp-[A-Za-z0-9]{8,32}$/', $name ) === 1 ) {
-				dx_ui_rrmdir( $assets . '/' . $name );
-			}
-		}
+	if ( ! empty( $upload['basedir'] ) && ! is_link( trailingslashit( $upload['basedir'] ) . 'dx-ui' ) ) {
+		dx_ui_remove_matching_dirs( trailingslashit( $upload['basedir'] ) . 'dx-ui', array( '/^tmp-[A-Za-z0-9]{8,32}$/', '/^dx-ui-job-[a-f0-9]{32}$/' ) );
 	}
 
 	return $has_pages;
@@ -230,7 +228,10 @@ function dx_ui_uninstall_site(): bool {
 
 /**
  * Remove the current site's site-from-menu crawl jobs, their locks and their
- * cron fallback, and a design's team-pages lock a request left (Team_Run::hold()).
+ * cron fallback, and the locks a request left when it was ended before it let
+ * them go: a design's team pages (Team_Run::hold()), a round of an import in
+ * rounds (`dx_ui_round_lock_` plus its token) and the site's address
+ * (Site_Address).
  *
  * A job is one non-autoloaded option named `dx_ui_crawl_job_` plus an id,
  * its lock `dx_ui_crawl_lock_` plus the same id, so they are found by
@@ -246,10 +247,12 @@ function dx_ui_delete_crawl_jobs(): void {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall: a prefix lookup no API offers.
 	$names = (array) $wpdb->get_col(
 		$wpdb->prepare(
-			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name = %s",
 			$wpdb->esc_like( 'dx_ui_crawl_job_' ) . '%',
 			$wpdb->esc_like( 'dx_ui_crawl_lock_' ) . '%',
-			$wpdb->esc_like( 'dx_ui_team_lock_' ) . '%'
+			$wpdb->esc_like( 'dx_ui_team_lock_' ) . '%',
+			$wpdb->esc_like( 'dx_ui_round_lock_' ) . '%',
+			'dx_ui_site_address_lock'
 		)
 	);
 	foreach ( $names as $name ) {
@@ -286,12 +289,25 @@ function dx_ui_delete_transients(): void {
 /**
  * Remove import work folders left in the temp directory by a request that
  * was killed before it could clean up (Zip_Extractor makes them there as
- * `dx-ui-tmp-` plus 16 hex digits; the ones in uploads/dx-ui are removed
- * per site above). Only this exact pattern, and only folders PHP may write,
- * so another account's on a shared /tmp is left alone.
+ * `dx-ui-tmp-` plus 16 hex digits), and the folders of imports in steps that
+ * were left there (Import_Job, when uploads/dx-ui could not hold them:
+ * `dx-ui-job-` plus 32 hex digits). The ones in uploads/dx-ui are removed per
+ * site above. Only these exact patterns, and only folders PHP may write, so
+ * another account's on a shared /tmp is left alone.
  */
 function dx_ui_remove_work_dirs(): void {
-	$root = untrailingslashit( (string) apply_filters( 'dx_ui_zip_work_root', get_temp_dir() ) );
+	dx_ui_remove_matching_dirs( (string) apply_filters( 'dx_ui_zip_work_root', get_temp_dir() ), array( '/^dx-ui-tmp-[a-f0-9]{16}$/' ) );
+	dx_ui_remove_matching_dirs( get_temp_dir(), array( '/^dx-ui-job-[a-f0-9]{32}$/' ) );
+}
+
+/**
+ * Remove the folders right in $root whose name matches one of $patterns: a
+ * folder, never a link, and one PHP may write.
+ *
+ * @param array<int, string> $patterns
+ */
+function dx_ui_remove_matching_dirs( string $root, array $patterns ): void {
+	$root = untrailingslashit( $root );
 	if ( '' === $root || ! is_dir( $root ) ) {
 		return;
 	}
@@ -301,7 +317,8 @@ function dx_ui_remove_work_dirs(): void {
 	}
 	foreach ( $names as $name ) {
 		$path = $root . '/' . $name;
-		if ( preg_match( '/^dx-ui-tmp-[a-f0-9]{16}$/', $name ) === 1 && ! is_link( $path ) && is_dir( $path ) && wp_is_writable( $path ) ) {
+		$ours = array_filter( $patterns, static fn( string $pattern ): bool => preg_match( $pattern, $name ) === 1 );
+		if ( $ours !== array() && ! is_link( $path ) && is_dir( $path ) && wp_is_writable( $path ) ) {
 			dx_ui_rrmdir( $path );
 		}
 	}
