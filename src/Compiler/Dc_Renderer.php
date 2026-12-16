@@ -24,7 +24,8 @@ namespace DX_UI\Compiler;
  *     Motion_Runtime's state machine: triggers carry `dxui-toggle-<state>`,
  *     gated blocks `dxui-on-<state>[--value]`, and an element whose style or
  *     text depends on the state carries a class projection
- *     (`dxui-cls-<state>` + the classes to add per value) or a text map;
+ *     (`dxui-cls-<state>` + the classes to add per value) or a text map,
+ *     and one whose ARIA or label attributes do an attribute map;
  *   - scroll state and click-outside dismissal → declared on the root for
  *     the runtime, since no template attribute says so.
  *
@@ -46,6 +47,13 @@ final class Dc_Renderer {
 	 * so the rendered design does not carry them. Dropped here to match.
 	 */
 	private const BOOLEAN_ATTRS = array( 'required', 'multiple', 'disabled', 'checked', 'selected', 'readonly', 'autofocus', 'hidden', 'open', 'muted', 'loop', 'controls', 'autoplay', 'playsinline', 'novalidate', 'reversed', 'default', 'allowfullscreen' );
+
+	/**
+	 * The attributes that follow a state on the page (`data-dxui-attr-<state>`): what assistive technology reads of an element, and
+	 * its label. A progress bar's aria-valuenow, an option's aria-checked, a menu button's "Open menu" / "Close menu". Nothing that
+	 * holds a URL or a script: the runtimes set what the map says, and a map is not read by kses. The runtimes keep to the same list.
+	 */
+	public const STATE_ATTRS = '/^(?:aria-[a-z]+|role|title|alt|placeholder|tabindex)$/';
 
 	private Dc_Script $script;
 
@@ -1043,6 +1051,7 @@ final class Dc_Renderer {
 		$this_id    = 0;
 		$style_base = '';
 		$css_vars   = array();
+		$followed   = array();
 
 		foreach ( iterator_to_array( $el->attributes ) as $attr ) {
 			if ( ! $attr instanceof \DOMAttr ) {
@@ -1101,6 +1110,9 @@ final class Dc_Renderer {
 				$classes = array_merge( $classes, preg_split( '/\s+/', trim( Dc_Js::to_string( $values[ $primary ] ) ) ) ?: array() );
 				continue;
 			}
+			if ( preg_match( self::STATE_ATTRS, $name ) === 1 ) {
+				$followed[ $name ] = $values;
+			}
 			$v = $values[ $primary ];
 			if ( ( $name === 'value' || $name === 'checked' ) && $v === null ) {
 				$v = $name === 'checked' ? false : '';
@@ -1131,7 +1143,14 @@ final class Dc_Renderer {
 		}
 
 		$classes = array_values( array_unique( array_filter( array_map( 'trim', $classes ) ) ) );
-		$html    = '<' . $tag;
+		// A trigger's aria-expanded and aria-selected are the runtime's: it sets them from the trigger's own mark.
+		if ( self::has_prefix( $classes, 'dxui-toggle-' ) ) {
+			unset( $followed['aria-expanded'], $followed['aria-selected'] );
+		}
+		foreach ( $this->attr_maps( $followed, $primary ) as $key => $map ) {
+			$data[ 'data-dxui-attr-' . $key ] = (string) wp_json_encode( $map );
+		}
+		$html = '<' . $tag;
 		if ( $classes !== array() ) {
 			$html .= ' class="' . esc_attr( implode( ' ', $classes ) ) . '"';
 		}
@@ -1792,7 +1811,52 @@ final class Dc_Renderer {
 		return '<span class="sc-interp"' . $attrs . '>' . esc_html( $text ) . '</span>';
 	}
 
-	/** How the runtime's machine spells a state value as a map key. */
+	/**
+	 * The attributes of an element that change with a state, by state: `{"aria-valuenow": {"1": "23", "2": "56"}}`, every reading
+	 * keyed by the value as the machine spells it, as a text map is (text_span()). An attribute the design leaves out at a value
+	 * (null, false) is null there; one it sets bare (true) is ''. Only a state that changes some attribute of the element has one.
+	 *
+	 * @param array<string, array<int, mixed>> $followed attribute name → its value in each variant
+	 * @return array<string, array<string, array<string, ?string>>>
+	 */
+	private function attr_maps( array $followed, int $primary ): array {
+		$spell = static function ( mixed $v ): ?string {
+			if ( $v === null || $v === false ) {
+				return null;
+			}
+
+			return $v === true ? '' : Dc_Js::to_string( $v );
+		};
+		$pm    = $this->variants[ $primary ]['mobile'];
+		$maps  = array();
+		foreach ( $followed as $name => $values ) {
+			$now     = $spell( $values[ $primary ] ?? null );
+			$by      = array();
+			$changes = array();
+			foreach ( $values as $i => $v ) {
+				$variant = $this->variants[ $i ];
+				if ( $variant['key'] === null || $variant['mobile'] !== $pm ) {
+					continue;
+				}
+				$s = $spell( $v );
+				$by[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
+				if ( $s !== $now ) {
+					$changes[ $variant['key'] ] = true;
+				}
+			}
+			foreach ( array_intersect_key( $by, $changes ) as $key => $map ) {
+				$map[ self::machine_key( $this->base_state[ $key ] ?? null ) ] = $now;
+				$maps[ $key ][ $name ] = $map;
+			}
+		}
+
+		return $maps;
+	}
+
+	/**
+	 * How the runtime's machine spells a state value as a map key. A word it takes from the trigger's class, as slug() wrote it
+	 * there: "Water damage" is `help--Waterdamage`, so the machine holds "Waterdamage".
+	 */
 	private static function machine_key( mixed $value ): string {
 		if ( $value === null || ( is_int( $value ) && $value < 0 ) ) {
 			return 'null';
@@ -1801,6 +1865,6 @@ final class Dc_Renderer {
 			return $value ? 'true' : 'false';
 		}
 
-		return Dc_Js::to_string( $value );
+		return is_string( $value ) ? self::slug( $value ) : Dc_Js::to_string( $value );
 	}
 }

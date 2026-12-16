@@ -964,6 +964,23 @@ final class Motion_Runtime {
 				if (Object.prototype.hasOwnProperty.call(map, key)) { el.textContent = map[key]; }
 			});
 			/*
+			 * And the attributes that change with it — a progress bar's
+			 * aria-valuenow, an option's aria-checked, "Open menu" / "Close
+			 * menu" — mapped the same way; null leaves one out. Only the
+			 * attributes the compiler maps (Dc_Renderer::STATE_ATTRS).
+			 */
+			root.querySelectorAll("[data-dxui-attr-" + state + "]").forEach(function (el) {
+				var map;
+				try { map = JSON.parse(el.getAttribute("data-dxui-attr-" + state) || "{}"); } catch (e) { return; }
+				var current = machine[state];
+				var key = current === null || current === undefined ? "null" : String(current);
+				Object.keys(map || {}).forEach(function (name) {
+					var by = map[name];
+					if (!/^(?:aria-[a-z]+|role|title|alt|placeholder|tabindex)$/.test(name) || !by || typeof by !== "object" || !Object.prototype.hasOwnProperty.call(by, key)) { return; }
+					if (by[key] === null) { el.removeAttribute(name); } else { el.setAttribute(name, String(by[key])); }
+				});
+			});
+			/*
 			 * And anything derived from this state. One level: a derivation's
 			 * members are plain states, so projecting the derived name here
 			 * cannot come back round to this one.

@@ -275,7 +275,7 @@ overrides the answer.
 
 Whether the site drives a design's states with the Interactivity API: the setting, or `dx_ui_interactivity`.
 
-- `src/Blocks/Interactivity.php:56` — value and arguments: `! empty( Options::get()['interactivity'] )`
+- `src/Blocks/Interactivity.php:57` — value and arguments: `! empty( Options::get()['interactivity'] )`
 
 ### dx_ui_late_fonts
 

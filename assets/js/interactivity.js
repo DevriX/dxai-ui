@@ -7,6 +7,7 @@
  *   submit    a form's data-dxui-submit (the trigger's classes) and data-dxui-submit-step / -clamp / -set / -mode: moved when submitted
  *   target    class dxui-cls-<state>[--<value>] with data-dxui-on / data-dxui-off class lists (per state and value, per state, shared),
  *             class dxui-on-<state>[--<value>] / dxui-off-… panels (hidden, grid rows, max-height), data-dxui-text-<state> word maps,
+ *             data-dxui-attr-<state> attribute maps,
  *             data-dxui-disabled="state:v1,v2", data-dxui-any="derived:a,b", data-dxui-scroll="state:px", data-dxui-outside="state"
  *
  * The region's context holds the machine (m), the order of each state's values (o), the derived states (d), the scroll specs (sc) and
@@ -16,6 +17,9 @@
 import { store, getContext, getElement, withScope } from '@wordpress/interactivity';
 
 const NS = 'dx-ui';
+
+// The attributes a state may set (Dc_Renderer::STATE_ATTRS): what assistive technology reads, and a label; never a URL or a script.
+const STATE_ATTRS = /^(?:aria-[a-z]+|role|title|alt|placeholder|tabindex)$/;
 
 const tokens = ( value ) => String( value || '' ).split( /\s+/ ).filter( ( c ) => c !== '' );
 
@@ -510,6 +514,29 @@ function words( ctx, s ) {
 		if ( Object.prototype.hasOwnProperty.call( map, key ) ) {
 			el.textContent = map[ key ];
 		}
+	} );
+	// And the attributes that change with it (aria-valuenow, aria-checked, a label), mapped the same way; null leaves one out. Only
+	// the attributes the compiler maps (Dc_Renderer::STATE_ATTRS).
+	scope.querySelectorAll( '[data-dxui-attr-' + s + ']' ).forEach( ( el ) => {
+		let map;
+		try {
+			map = JSON.parse( el.getAttribute( 'data-dxui-attr-' + s ) || '{}' );
+		} catch ( e ) {
+			return;
+		}
+		const current = ctx.m[ s ];
+		const key = current === null || current === undefined ? 'null' : String( current );
+		Object.keys( map || {} ).forEach( ( name ) => {
+			const by = map[ name ];
+			if ( ! STATE_ATTRS.test( name ) || ! by || typeof by !== 'object' || ! Object.prototype.hasOwnProperty.call( by, key ) ) {
+				return;
+			}
+			if ( by[ key ] === null ) {
+				el.removeAttribute( name );
+			} else {
+				el.setAttribute( name, String( by[ key ] ) );
+			}
+		} );
 	} );
 }
 
