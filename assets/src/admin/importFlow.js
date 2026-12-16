@@ -1381,3 +1381,37 @@ export function brandApplyUrl( brand, pageId, designs ) {
 	const id = Number( pageId );
 	return brand && brand.action === 'unchanged' && id > 0 && typeof designs === 'string' && designs !== '' ? designs + '#/design/' + id : '';
 }
+
+/**
+ * "Build my site", once a press (QuickStart): when the import makes pages, they are first held as drafts for the person to see
+ * (hold(), Network\Site_Review), and then the site is saved (build()). A press while that runs does nothing: the button is
+ * only disabled once the save has started, so a second press used to start a second save. When the pages cannot be held
+ * nothing is saved, since they would be published unseen, and fail() says so.
+ *
+ * @param {{running: boolean}} guard  Kept across presses (a ref's current).
+ * @param {boolean}            pages  Whether the import makes pages.
+ * @param {{hold: Function, build: Function, fail: Function}} steps hold() resolves to whether the pages are held.
+ * @return {Promise<boolean>} Whether the save was started.
+ */
+export function buildOnce( guard, pages, { hold, build, fail } ) {
+	if ( guard.running ) {
+		return Promise.resolve( false );
+	}
+	guard.running = true;
+	return ( pages ? Promise.resolve().then( hold ) : Promise.resolve( true ) )
+		.then(
+			( held ) => held,
+			() => false
+		)
+		.then( ( held ) => {
+			if ( ! held ) {
+				fail();
+				return false;
+			}
+			build();
+			return true;
+		} )
+		.finally( () => {
+			guard.running = false;
+		} );
+}

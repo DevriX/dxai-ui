@@ -11,6 +11,7 @@ import ImportSummary from '../components/ImportSummary';
 import { MenuPagesRun, QuickDrop, QuickPlan, SiteReview, holdNewPages } from './QuickStart';
 import { postForm } from '../upload';
 import {
+	buildOnce,
 	CHROME_INFO_KEYS,
 	chromeCopy,
 	chromeFacts,
@@ -277,6 +278,8 @@ export default function ConvertWizard() {
 	} );
 
 	const runToken = useRef( 0 );
+	// "Build my site" while it holds the pages and starts the save (buildOnce()).
+	const building = useRef( { running: false } );
 	const crawlStop = useRef( null );
 	// The pending /save-status read, while a save's lost answer is looked for.
 	const saveWatch = useRef( 0 );
@@ -434,10 +437,17 @@ export default function ConvertWizard() {
 	}, [ quick, step ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// "Build my site": the pages this import makes are drafts until the whole site is seen and the person chooses (Network\Site_Review).
+	// Once a press (buildOnce()); when the pages cannot be held, nothing is saved.
 	function quickBuild() {
 		const pages = !! ( plan && plan.hasMenu && ( crawlWanted || createMissingPages ) );
-		setMenuPagesDone( false );
-		( pages ? holdNewPages( file && file.name ) : Promise.resolve() ).then( () => addToWordPress() );
+		buildOnce( building.current, pages, {
+			hold: () => holdNewPages( file && file.name ),
+			build: () => {
+				setMenuPagesDone( false );
+				addToWordPress();
+			},
+			fail: () => setError( __( 'The pages this import makes could not be kept as drafts for you to see first, so nothing was saved. Try again.', 'dx-ui' ) ),
+		} );
 	}
 
 	const stepIndex = useMemo( () => {

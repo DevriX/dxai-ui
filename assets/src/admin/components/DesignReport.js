@@ -99,11 +99,14 @@ function Variation( { design } ) {
 	const [ busy, setBusy ] = useState( '' );
 	const [ said, setSaid ] = useState( '' );
 	const [ error, setError ] = useState( '' );
+	// What an action could not do: said beside its buttons, and the panel stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 
 	useEffect( () => {
 		setData( null );
 		setSaid( '' );
 		setError( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/design/' + design + '/variation' } )
 			.then( setData )
 			.catch( ( e ) => setError( e.message || '' ) );
@@ -119,7 +122,7 @@ function Variation( { design } ) {
 	function run( action ) {
 		setBusy( action );
 		setSaid( '' );
-		setError( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/design/' + design + '/variation', method: 'POST', data: { action } } )
 			.then( ( res ) => {
 				setData( { ...data, ...res } );
@@ -131,7 +134,7 @@ function Variation( { design } ) {
 					setSaid( sprintf( /* translators: %s: file path. */ __( 'Written: %s', 'dx-ui' ), res.result.path ) );
 				}
 			} )
-			.catch( ( e ) => setError( e.message || __( 'That did not work.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'That did not work.', 'dx-ui' ) ) )
 			.finally( () => setBusy( '' ) );
 	}
 
@@ -163,6 +166,7 @@ function Variation( { design } ) {
 				</p>
 			) }
 			{ said && <Notice status="success" isDismissible={ false }>{ said }</Notice> }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 		</div>
 	);
 }

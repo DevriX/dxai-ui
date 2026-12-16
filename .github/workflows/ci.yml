@@ -78,6 +78,10 @@ jobs:
       - name: The import result shows what the import checks found
         run: node bin/verify-import-summary.mjs
 
+      # "Build my site" saves once a press, and saves nothing when the pages it makes cannot be kept as drafts to be seen first.
+      - name: Build my site saves once, and only with its pages held
+        run: node bin/verify-quick-build.mjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

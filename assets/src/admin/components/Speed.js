@@ -16,6 +16,8 @@ export default function Speed( { design: fixed = 0 } ) {
 	const [ error, setError ] = useState( '' );
 	const [ busy, setBusy ] = useState( '' );
 	const [ note, setNote ] = useState( '' );
+	// What an action could not do: said beside its buttons, and the panel stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 
 	useEffect( () => {
 		apiFetch( { path: '/dx-ui/v1/speed' } )
@@ -36,6 +38,7 @@ export default function Speed( { design: fixed = 0 } ) {
 	function run( action, design = 0 ) {
 		setBusy( action + design );
 		setNote( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/speed', method: 'POST', data: { action, design } } )
 			.then( ( report ) => {
 				setData( report );
@@ -47,7 +50,7 @@ export default function Speed( { design: fixed = 0 } ) {
 					);
 				}
 			} )
-			.catch( ( e ) => setError( e.message || __( 'Could not change the page speed.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'Could not change the page speed.', 'dx-ui' ) ) )
 			.finally( () => setBusy( '' ) );
 	}
 
@@ -122,6 +125,7 @@ export default function Speed( { design: fixed = 0 } ) {
 				) ) }
 			</ul>
 			{ note && <Notice status="success" isDismissible={ false }>{ note }</Notice> }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 
 			<h4>{ __( 'Theme stylesheet', 'dx-ui' ) }</h4>
 			<ToggleControl

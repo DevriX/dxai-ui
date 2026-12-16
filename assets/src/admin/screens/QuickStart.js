@@ -223,10 +223,14 @@ export function MenuPagesRun( { home, onDone } ) {
 
 /**
  * The pages the import of this archive makes from now on are drafts, until the person has seen the whole site and chosen
- * (Network\Site_Review); another import's pages are not held.
+ * (Network\Site_Review); another import's pages are not held. Resolves to whether they are held: when not, the import must not
+ * go on, or its pages would be published unseen.
  */
 export function holdNewPages( archive ) {
-	return apiFetch( { path: '/dx-ui/v1/site-review', method: 'POST', data: { action: 'hold', archive: archive || '' } } ).catch( () => null );
+	return apiFetch( { path: '/dx-ui/v1/site-review', method: 'POST', data: { action: 'hold', archive: archive || '' } } ).then(
+		() => true,
+		() => false
+	);
 }
 
 // The kinds the network's pages are told apart by (Network_Model::kind_of()); another kind is shown as its own words.
