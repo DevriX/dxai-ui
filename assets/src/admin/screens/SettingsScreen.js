@@ -11,22 +11,49 @@ const SECRET_FIELDS = [
 	{ id: 'figma_api_token', label: __( 'Figma personal access token', 'dx-ui' ) },
 ];
 
-function SecretField( { field, settings, update } ) {
+function SecretField( { field, settings, update, remove, busy } ) {
+	const [ sure, setSure ] = useState( false );
+	const configured = !! settings[ field.id + '_configured' ];
+	const unreadable = !! settings[ field.id + '_unreadable' ];
 	return (
 		<div className="dxui-field-card">
 			<div className="dxui-field-card-top">
 				<strong>{ field.label }</strong>
-				{ settings[ field.id + '_configured' ] && <span className="dxui-pill">{ __( 'Configured', 'dx-ui' ) }</span> }
+				{ configured && <span className="dxui-pill">{ __( 'Configured', 'dx-ui' ) }</span> }
+				{ unreadable && <span className="dxui-pill">{ __( 'Can’t be read', 'dx-ui' ) }</span> }
 			</div>
+			{ unreadable && (
+				<Notice status="warning" isDismissible={ false }>
+					{ __( 'A key is saved here, but it can’t be read any more: it was saved under other security keys than the site has now (AUTH_KEY and SECURE_AUTH_KEY in wp-config.php, or DX_UI_SECRETS_KEY), for example after they were changed or the database came from another site. Enter the key again, or remove it.', 'dx-ui' ) }
+				</Notice>
+			) }
 			<TextControl
 				label=""
 				hideLabelFromVision
 				type="password"
 				autoComplete="off"
-				placeholder={ settings[ field.id + '_configured' ] ? '••••••••' : '' }
+				placeholder={ configured ? '••••••••' : '' }
 				value={ settings[ field.id ] || '' }
 				onChange={ ( value ) => update( field.id, value ) }
 			/>
+			{ ( configured || unreadable ) && ! sure && (
+				<Button variant="link" isDestructive disabled={ busy } onClick={ () => setSure( true ) }>
+					{ __( 'Remove saved key', 'dx-ui' ) }
+				</Button>
+			) }
+			{ ( configured || unreadable ) && sure && (
+				<div role="group" aria-label={ field.label }>
+					<p className="dxui-muted">{ __( 'The saved key is deleted from the site. To use it again, enter it again.', 'dx-ui' ) }</p>
+					<div className="dxui-actions">
+						<Button variant="secondary" isDestructive isBusy={ busy } disabled={ busy } onClick={ () => remove( field.id ).then( () => setSure( false ) ) }>
+							{ __( 'Remove', 'dx-ui' ) }
+						</Button>
+						<Button variant="tertiary" disabled={ busy } onClick={ () => setSure( false ) }>
+							{ __( 'Cancel', 'dx-ui' ) }
+						</Button>
+					</div>
+				</div>
+			) }
 		</div>
 	);
 }
@@ -100,6 +127,33 @@ export default function SettingsScreen() {
 			.finally( () => setBusy( false ) );
 	}
 
+	function remove( id ) {
+		setBusy( true );
+		setError( '' );
+		setMessage( '' );
+		return apiFetch( {
+			path: '/dx-ui/v1/settings',
+			method: 'POST',
+			data: { remove_secrets: [ id ] },
+		} )
+			.then( ( res ) => {
+				const next = res.settings || {};
+				// Only what the removal changed: the other fields keep what is typed in them and not saved yet.
+				setSettings( ( now ) => ( {
+					...now,
+					[ id ]: '',
+					[ id + '_masked' ]: next[ id + '_masked' ] || '',
+					[ id + '_configured' ]: !! next[ id + '_configured' ],
+					[ id + '_unreadable' ]: !! next[ id + '_unreadable' ],
+					has_llm: !! next.has_llm,
+					has_figma: !! next.has_figma,
+				} ) );
+				setMessage( __( 'Key removed.', 'dx-ui' ) );
+			} )
+			.catch( ( err ) => setError( err.message || __( 'The key could not be removed.', 'dx-ui' ) ) )
+			.finally( () => setBusy( false ) );
+	}
+
 	const stats = [
 		{ label: __( 'Active provider', 'dx-ui' ), value: engine?.label || '—' },
 		{ label: __( 'Models available', 'dx-ui' ), value: models.length || 0 },
@@ -165,10 +219,10 @@ export default function SettingsScreen() {
 						</div>
 						<span className="dxui-pill">{ __( 'At rest', 'dx-ui' ) }</span>
 					</div>
-					<p className="dxui-muted">{ __( 'API keys are encrypted at rest and never sent back to the browser after save.', 'dx-ui' ) }</p>
+					<p className="dxui-muted">{ __( 'API keys are encrypted at rest and never sent back to the browser after save. A field left empty keeps the saved key; Remove saved key deletes it.', 'dx-ui' ) }</p>
 					<div className="dxui-card-grid dxui-card-grid--tight">
 						{ SECRET_FIELDS.map( ( field ) => (
-							<SecretField key={ field.id } field={ field } settings={ settings } update={ update } />
+							<SecretField key={ field.id } field={ field } settings={ settings } update={ update } remove={ remove } busy={ busy } />
 						) ) }
 						<div className="dxui-field-card dxui-field-card--muted">
 							<div className="dxui-field-card-top">

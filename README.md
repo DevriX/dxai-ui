@@ -35,7 +35,7 @@ The admin menu **DX** has five screens: **Designs** (every design on the site, a
 
 ### 1. Settings (only if you need an AI engine)
 
-A design **archive** is compiled by the plugin itself — colours, images, fonts, motion, pages — with no AI call. The AI engines (Anthropic Claude, OpenAI, xAI Grok, DeepSeek) and the Figma token are for a **pasted component**, a **Figma file**, and for *Write with AI* on a design's **Words** tab. Add the keys in **DX › Settings** (keys are encrypted at rest and never sent back to the browser), choose the provider and model, and press **Test active engine**.
+A design **archive** is compiled by the plugin itself — colours, images, fonts, motion, pages — with no AI call. The AI engines (Anthropic Claude, OpenAI, xAI Grok, DeepSeek) and the Figma token are for a **pasted component**, a **Figma file**, and for *Write with AI* on a design's **Words** tab. Add the keys in **DX › Settings** (keys are encrypted at rest and never sent back to the browser), choose the provider and model, and press **Test active engine**. A field left empty keeps the saved key, and **Remove saved key** deletes it. A key saved under other security keys than the site has now (`AUTH_KEY` and `SECURE_AUTH_KEY`, or `DX_UI_SECRETS_KEY`), as after they change, is marked there as one that can’t be read, and is kept until it is entered again or removed.
 
 ### 2. Convert a design
 

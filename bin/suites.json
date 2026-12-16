@@ -18,6 +18,7 @@
 		{ "file": "verify-import-checks.php", "group": "ci" },
 		{ "file": "verify-remote-media.php", "group": "ci" },
 		{ "file": "verify-uninstall-leftovers.php", "group": "ci" },
+		{ "file": "verify-secret-keys.php", "group": "ci" },
 		{ "file": "verify-reimport-chrome.php", "group": "ci" },
 		{ "file": "verify-brand-policy.php", "group": "ci" },
 		{ "file": "verify-opening-pieces.php", "group": "ci" },
