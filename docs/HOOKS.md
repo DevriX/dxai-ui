@@ -222,7 +222,7 @@ name (as written or URL-encoded) appears in any of the design's text
 files; the `dx_ui_harvest_unreferenced` filter brings back the old
 upload-everything behaviour for a design that builds paths at run time.
 
-- `src/Media/Asset_Harvester.php:140` — value and arguments: `false`
+- `src/Media/Asset_Harvester.php:150` — value and arguments: `false`
 
 ### dx_ui_image_quality
 

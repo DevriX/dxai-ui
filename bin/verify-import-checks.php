@@ -158,7 +158,7 @@ $expect( '…and what to do, where it is done', Import_Audit::fix( 'image-source
 $expect( 'every finding says where and what to do', array() === array_filter( $audit['findings'], static fn( $f ) => ! in_array( $f['where'] ?? '', Import_Audit::WHERE, true ) || '' === (string) ( $f['fix'] ?? '' ) ), $audit['findings'] );
 $expect( 'the checks say when they checked', false !== strtotime( (string) ( $audit['checked_at'] ?? '' ) ) && abs( time() - (int) strtotime( (string) $audit['checked_at'] ) ) < 120, $audit['checked_at'] ?? 'missing' );
 $fixes = array();
-foreach ( array( 'page', 'not-empty', 'blocks-registered', 'blocks-parse', 'template-parts', 'image-sources', 'no-leaked-source', 'stylesheet', 'stylesheet-at-rules', 'fonts-once', 'editability' ) as $check ) {
+foreach ( array( 'page', 'not-empty', 'blocks-registered', 'blocks-parse', 'template-parts', 'image-sources', 'remote-media', 'no-leaked-source', 'stylesheet', 'stylesheet-at-rules', 'fonts-once', 'editability' ) as $check ) {
 	if ( '' === Import_Audit::fix( $check ) ) {
 		$fixes[] = $check;
 	}
@@ -219,16 +219,17 @@ update_post_meta( $page_id, Import_Audit::META, $kept );
 $expect( 'a page saved after it was checked says so', true === ( Design_Status::checks( $page_id )['changed'] ?? null ) );
 
 echo "\nChecked again\n";
+// Pictures chosen in the editor: the media library's (a picture of another site is a finding of its own, remote-media).
 wp_update_post(
 	array(
 		'ID'           => $header,
-		'post_content' => $link . $img( 'https://example.test/logo.png', 'Fixture logo' ),
+		'post_content' => $link . $img( trailingslashit( wp_upload_dir()['baseurl'] ) . 'logo.png', 'Fixture logo' ),
 	)
 );
 wp_update_post(
 	array(
 		'ID'           => $page_id,
-		'post_content' => $body( 'https://example.test/hero.png' ),
+		'post_content' => $body( trailingslashit( wp_upload_dir()['baseurl'] ) . 'hero.png' ),
 	)
 );
 $again = Design_Status::check_again( $page_id );

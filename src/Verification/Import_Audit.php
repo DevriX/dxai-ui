@@ -28,6 +28,9 @@ final class Import_Audit {
 	/** Source-code shapes that must never reach rendered copy. */
 	private const LEAKED_SOURCE = '/(?:const\s+\w+\s*[:=]|=>\s*\{|\breturn\s*\(\s*<|\bimport\s+\w+\s+from\b|useState\(|className=\{)/';
 
+	/** The files a picture, a video or a sound is: what an import copies to the media library from another site (Asset_Harvester). */
+	private const MEDIA = 'png|jpe?g|webp|gif|svg|avif|ico|bmp|mp4|webm|ogv|mov|m4v|mp3|wav|ogg|m4a';
+
 	/** Where on a page a finding is: its own content, or the header or the footer it is drawn with. */
 	public const WHERE = array( 'page', 'header', 'footer' );
 
@@ -88,6 +91,8 @@ final class Import_Audit {
 			$this->check_parts( $parts, $named ),
 			$this->in_each( $read, array( $this, 'check_images' ) ),
 			$this->in_each( $read, array( $this, 'check_leaked_source' ) ),
+			// The page's stylesheet is the page's: a background it names is drawn on it.
+			$this->in_each( array( 'page' => $read['page'] . "\n" . $this->sheet_text( $page_id ) ) + $read, array( $this, 'check_remote_media' ) ),
 			$this->check_stylesheet( $page_id ),
 			$this->check_fonts( $page_id )
 		);
@@ -108,7 +113,7 @@ final class Import_Audit {
 			$findings[] = $editability['finding'];
 		}
 
-		$out = $this->result( $findings, 8, $notices );
+		$out = $this->result( $findings, 9, $notices );
 		// Tag histogram from the compile, when the page still carries it.
 		$islands = get_post_meta( $page_id, '_dx_ui_islands', true );
 		if ( is_array( $islands ) && $islands !== array() ) {
@@ -182,6 +187,15 @@ final class Import_Audit {
 				}
 
 				return __( 'Open the page in the editor and choose a picture for the image that has none.', 'dx-ui' );
+			case 'remote-media':
+				if ( $header ) {
+					return __( 'Import the design again: the import copies such a file when the other site answers. If it stays, upload the file to the media library and use it in its place in the header.', 'dx-ui' );
+				}
+				if ( $footer ) {
+					return __( 'Import the design again: the import copies such a file when the other site answers. If it stays, upload the file to the media library and use it in its place in the footer.', 'dx-ui' );
+				}
+
+				return __( 'Import the design again: the import copies such a file when the other site answers. If it stays, upload the file to the media library and use it in its place in the editor.', 'dx-ui' );
 			case 'no-leaked-source':
 				if ( $header ) {
 					return __( 'Edit the header and delete the code it shows as text.', 'dx-ui' );
@@ -581,6 +595,87 @@ final class Import_Audit {
 				'snippet' => mb_substr( (string) preg_replace( '/\s+/', ' ', $first ), 0, 200 ),
 			),
 		);
+	}
+
+	/**
+	 * Pictures, videos and sounds the page still loads from another site: an import copies each to the media library, and one it
+	 * did not — the other site did not answer, or the design names more than an import asks of other sites — was left where it
+	 * was without a word. Only a file an import would copy (a link to one, a font and an address without a file type are not).
+	 *
+	 * @return array<int, array{check:string, detail:string, snippet:string}>
+	 */
+	private function check_remote_media( string $text ): array {
+		$urls = array();
+		if ( preg_match_all( '/\b(?:src|poster)\s*=\s*("|\')(.*?)\1/i', $text, $m ) ) {
+			$urls = array_merge( $urls, $m[2] );
+		}
+		if ( preg_match_all( '/\bsrcset\s*=\s*("|\')(.*?)\1/i', $text, $m ) ) {
+			foreach ( $m[2] as $set ) {
+				foreach ( explode( ',', $set ) as $candidate ) {
+					$urls[] = (string) preg_replace( '/\s+\S+$/', '', trim( $candidate ) );
+				}
+			}
+		}
+		if ( preg_match_all( '/url\(\s*(["\']?)([^"\')]+)\1\s*\)/i', $text, $m ) ) {
+			$urls = array_merge( $urls, $m[2] );
+		}
+		$left = array();
+		foreach ( $urls as $url ) {
+			$url = html_entity_decode( trim( (string) $url ), ENT_QUOTES | ENT_HTML5 );
+			if ( self::remote_media( $url ) ) {
+				$left[ $url ] = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+			}
+		}
+		if ( $left === array() ) {
+			return array();
+		}
+		$hosts = array_values( array_unique( $left ) );
+
+		return array(
+			array(
+				'check'   => 'remote-media',
+				'detail'  => sprintf(
+					/* translators: 1: number of files, 2: the sites they are on, e.g. "images.example.com, cdn.example.net". */
+					_n(
+						'%1$d picture, video or sound file is loaded from %2$s, not from this site: the import could not copy it to the media library.',
+						'%1$d pictures, videos or sound files are loaded from %2$s, not from this site: the import could not copy them to the media library.',
+						count( $left ),
+						'dx-ui'
+					),
+					count( $left ),
+					implode( ', ', array_slice( $hosts, 0, 3 ) ) . ( count( $hosts ) > 3 ? ' …' : '' )
+				),
+				// The first of them, so it can be found.
+				'snippet' => mb_substr( (string) array_key_first( $left ), 0, 200 ),
+			),
+		);
+	}
+
+	/** Whether $url is a picture, a video or a sound on another site: not this site's, nor a file of its uploads under another address. */
+	private static function remote_media( string $url ): bool {
+		if ( ! preg_match( '#^https?://#i', $url ) || ! preg_match( '/\.(?:' . self::MEDIA . ')$/i', (string) wp_parse_url( $url, PHP_URL_PATH ) ) ) {
+			return false;
+		}
+		$ours = array_filter(
+			array_map(
+				static fn( string $u ): string => strtolower( (string) wp_parse_url( $u, PHP_URL_HOST ) ),
+				array( home_url(), site_url(), (string) wp_upload_dir( null, false )['baseurl'] )
+			)
+		);
+		if ( in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ), $ours, true ) ) {
+			return false;
+		}
+		$local = \DX_UI\Support\Upload_Paths::path( $url );
+
+		return $local === '' || ! is_file( $local );
+	}
+
+	/** The page's stylesheet (`_dx_ui_css_url`) as it is on disk; '' without one. */
+	private function sheet_text( int $page_id ): string {
+		$url  = (string) get_post_meta( $page_id, '_dx_ui_css_url', true );
+		$path = $url === '' ? '' : \DX_UI\Support\Upload_Paths::path( $url );
+
+		return $path !== '' && is_readable( $path ) ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
 
 	/**

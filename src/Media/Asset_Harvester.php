@@ -25,6 +25,15 @@ final class Asset_Harvester {
 		'html', 'css', 'scss', 'less', 'js', 'jsx', 'ts', 'tsx', 'vue', 'mjs', 'cjs', 'md', 'txt', 'svg',
 	);
 
+	/**
+	 * The most files one read asks of other sites (remote()). The archive's own files are not counted: they were, so an archive
+	 * of more than 120 left every picture on another site where it was, without a word.
+	 */
+	private const REMOTE_MAX = 120;
+
+	/** The files this read has asked of other sites so far (remote()). */
+	private int $remote = 0;
+
 	/** The round of an import read in rounds: when it started (microtime) and the seconds it may add files for; 0: no limit. */
 	private static float $round_start = 0.0;
 
@@ -78,6 +87,7 @@ final class Asset_Harvester {
 	 *                        else the read does after a round that added files.
 	 */
 	public function from_zip( string $dir, array $files ): array {
+		$this->remote = 0;
 		$index     = array();
 		$binaries  = array();
 		$texts     = array();
@@ -219,8 +229,8 @@ final class Asset_Harvester {
 				continue;
 			}
 			$filename = (string) ( $decoded['original_filename'] ?? basename( (string) wp_parse_url( $url, PHP_URL_PATH ) ) );
-			$ingested = Sideloader::from_url( $url, $filename, $url );
-			if ( is_wp_error( $ingested ) ) {
+			$ingested = $this->remote( $url, $filename );
+			if ( null === $ingested || is_wp_error( $ingested ) ) {
 				continue;
 			}
 			$seen[ $url ] = $ingested['url'];
@@ -262,6 +272,7 @@ final class Asset_Harvester {
 	 * @return array<string, mixed>
 	 */
 	public function from_text( string $code, string $css = '' ): array {
+		$this->remote = 0;
 		$blob      = $code . "\n" . $css;
 		$rewrites  = array();
 		$assets    = array();
@@ -382,11 +393,8 @@ final class Asset_Harvester {
 						$rewrites[ $ref ] = $seen[ $ref ];
 						continue;
 					}
-					if ( count( $assets ) > 120 ) {
-						continue;
-					}
-					$ingested = Sideloader::from_url( $ref, basename( (string) wp_parse_url( $ref, PHP_URL_PATH ) ), $ref );
-					if ( is_wp_error( $ingested ) ) {
+					$ingested = $this->remote( $ref, basename( (string) wp_parse_url( $ref, PHP_URL_PATH ) ) );
+					if ( null === $ingested || is_wp_error( $ingested ) ) {
 						continue;
 					}
 					$seen[ $ref ]     = $ingested['url'];
@@ -996,6 +1004,21 @@ final class Asset_Harvester {
 	private function is_lottie_file( string $path ): bool {
 		$head = Zip_Extractor::read_text( $path, 4000 );
 		return str_contains( $head, '"layers"' ) && ( str_contains( $head, '"v"' ) || str_contains( $head, '"nm"' ) );
+	}
+
+	/**
+	 * A file of another site, added to the media library (Sideloader::from_url()); null once this read has asked for REMOTE_MAX.
+	 * One that is not added, either way, stays where it is, and the import checks name it (Import_Audit, remote-media).
+	 *
+	 * @return array{path:string, url:string, id:int, kind:string, mime:string, original:string, filename:string}|\WP_Error|null
+	 */
+	private function remote( string $url, string $filename ): array|\WP_Error|null {
+		if ( $this->remote >= self::REMOTE_MAX ) {
+			return null;
+		}
+		++$this->remote;
+
+		return Sideloader::from_url( $url, $filename, $url );
 	}
 
 	/**
