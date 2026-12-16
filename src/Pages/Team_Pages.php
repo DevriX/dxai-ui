@@ -632,38 +632,88 @@ final class Team_Pages {
 			}
 		}
 
-		$done = array();
-		foreach ( $pend as $item ) {
-			$key    = $item['type'] . '|' . $item['slug'];
-			$id     = $ids[ $key ];
-			$lay    = self::laid_out( $item, $key, $seed, $roles, $vary, $links, $mode );
-			$recipe = $lay['recipe'];
-			$siblings  = $lay['siblings'];
-			$page_vary = $lay['vary'];
-			$plan      = null;
-			if ( $ai['engine'] !== null ) {
-				$res = Page_Planner::run( $ai['engine'], self::planning_context( $library, $roles, $item, (array) $recipe['roles'], $page_vary ), $ai['budget'] );
-				if ( $res['plan'] !== null ) {
-					$plan = $res['plan'];
-					++$ai['accepted'];
-					$log[] = sprintf( '%s: the AI planned the sections%s', $item['title'], $plan['why'] !== '' ? ' (' . $plan['why'] . ')' : '' );
-				} else {
-					++$ai[ $res['requested'] ? 'rejected' : 'skipped' ];
-					$log[] = sprintf( '%s: the AI plan was not used (%s) — the usual plan', $item['title'], $res['reason'] );
+		// Every page is composed and checked before one is written. A page that would not parse back to the same blocks is not
+		// made: the empty page made for it goes, a page made before is left as it was, and no other page lists it; the others are
+		// composed again without it, each with the plan it had (an AI is asked once a page).
+		$plans = array();
+		$ready = array();
+		for ( $tries = count( $pend ); $tries >= 0; --$tries ) {
+			$ready  = array();
+			$broken = array();
+			foreach ( $pend as $item ) {
+				$key       = $item['type'] . '|' . $item['slug'];
+				$id        = $ids[ $key ];
+				$lay       = self::laid_out( $item, $key, $seed, $roles, $vary, $links, $mode );
+				$recipe    = $lay['recipe'];
+				$page_vary = $lay['vary'];
+				if ( ! array_key_exists( $key, $plans ) ) {
+					$plans[ $key ] = null;
+					if ( $ai['engine'] !== null ) {
+						$res = Page_Planner::run( $ai['engine'], self::planning_context( $library, $roles, $item, (array) $recipe['roles'], $page_vary ), $ai['budget'] );
+						if ( $res['plan'] !== null ) {
+							$plans[ $key ] = $res['plan'];
+							++$ai['accepted'];
+							$log[] = sprintf( '%s: the AI planned the sections%s', $item['title'], $plans[ $key ]['why'] !== '' ? ' (' . $plans[ $key ]['why'] . ')' : '' );
+						} else {
+							++$ai[ $res['requested'] ? 'rejected' : 'skipped' ];
+							$log[] = sprintf( '%s: the AI plan was not used (%s) — the usual plan', $item['title'], $res['reason'] );
+						}
+						update_post_meta( $id, self::AI_META, wp_json_encode( array( 'plan' => $plans[ $key ] !== null ? 'ai' : 'usual', 'why' => $plans[ $key ]['why'] ?? '', 'reason' => $res['reason'] ) ) );
+					} else {
+						delete_post_meta( $id, self::AI_META );
+					}
 				}
-				update_post_meta( $id, self::AI_META, wp_json_encode( array( 'plan' => $plan !== null ? 'ai' : 'usual', 'why' => $plan['why'] ?? '', 'reason' => $res['reason'] ) ) );
-			} else {
-				delete_post_meta( $id, self::AI_META );
+				$plan = $plans[ $key ];
+				if ( $plan !== null ) {
+					$page_vary['plan'] = $plan;
+				}
+				$built  = self::compose( $library, $roles, $recipe['roles'], $item, $lay['siblings'], $lay['seed'], $page_vary );
+				$markup = self::page_markup( $home, $built['sections'] );
+				if ( is_wp_error( $markup ) ) {
+					$broken[ $key ] = array(
+						'item' => $item,
+						'why'  => $markup->get_error_message(),
+					);
+					continue;
+				}
+				$ready[] = array(
+					'item'   => $item,
+					'id'     => $id,
+					'recipe' => $recipe,
+					'plan'   => $plan,
+					'built'  => $built,
+					'markup' => $markup,
+				);
 			}
-			if ( $plan !== null ) {
-				$page_vary['plan'] = $plan;
+			if ( $broken === array() ) {
+				break;
 			}
-			$built  = self::compose( $library, $roles, $recipe['roles'], $item, $siblings, $lay['seed'], $page_vary );
-			$wrote = self::write( $id, $home, $built['sections'] );
-			if ( is_wp_error( $wrote ) ) {
-				$log[] = sprintf( '%s: the page did not round-trip (%s) — not written', $item['title'], $wrote->get_error_message() );
-				continue;
+			foreach ( $broken as $key => $page ) {
+				$id   = $ids[ $key ];
+				$mine = in_array( $id, $created, true );
+				$log[] = sprintf( '%s: the page did not parse back to the same blocks (%s) — %s', $page['item']['title'], $page['why'], $mine ? 'not made' : 'left as it was' );
+				$kept[] = array(
+					'id'    => $mine ? 0 : $id,
+					'title' => $page['item']['title'],
+					'why'   => 'failed',
+				);
+				if ( $mine ) {
+					wp_delete_post( $id, true );
+					$created = array_values( array_diff( $created, array( $id ) ) );
+					unset( $links[ $key ] );
+				}
 			}
+			$pend = array_values( array_filter( $pend, static fn( $i ) => ! isset( $broken[ $i['type'] . '|' . $i['slug'] ] ) ) );
+		}
+
+		$done = array();
+		foreach ( $ready as $page ) {
+			$item   = $page['item'];
+			$id     = $page['id'];
+			$recipe = $page['recipe'];
+			$plan   = $page['plan'];
+			$built  = $page['built'];
+			self::write( $id, $home, $page['markup'] );
 			update_post_meta( $id, self::OPS_META, wp_json_encode( $built['ops'] ) );
 			// The page's own words, asked for (`words` => `write`): no section says the Home's words on a page about something else.
 			$wrote_words = null;
@@ -2049,13 +2099,13 @@ final class Team_Pages {
 	}
 
 	/**
-	 * Put the sections on the page, in the Home's frame (Page_Frame), with the Home's scope, styles, scripts and fonts, the way a
-	 * page the importer makes has them.
+	 * The page's markup: its sections in the Home's frame (Page_Frame), the way a page the importer makes has them. An error when
+	 * it does not parse back to the same blocks; then nothing is written (write() puts it on the page).
 	 *
 	 * @param array<int, array<string, mixed>> $sections
-	 * @return true|\WP_Error
+	 * @return string|\WP_Error
 	 */
-	private static function write( int $id, int $home, array $sections ) {
+	private static function page_markup( int $home, array $sections ) {
 		// The Home's header and footer when it keeps them in its own content (a page written as one group, a classic theme):
 		// the page carries its own copy, as a page the importer makes does, so the rules for their blocks are written for it.
 		// A template part or the site's header block is added around the page when it is shown.
@@ -2065,10 +2115,12 @@ final class Team_Pages {
 		// What the Home has fixed over the page (a call bar for phones) is on this page too, after its sections, as on the Home.
 		$sections = array_merge( $sections, Section_Library::floating( $home ) );
 		$markup = Block_Tree::serialize_checked( Page_Frame::build( $home, $embed( $chrome['header'] ) ? $blocks( $chrome['header'] ) : array(), $sections, $embed( $chrome['footer'] ) ? $blocks( $chrome['footer'] ) : array() ) );
-		if ( is_wp_error( $markup ) ) {
-			return $markup;
-		}
-		$markup = trim( $markup );
+
+		return is_wp_error( $markup ) ? $markup : trim( $markup );
+	}
+
+	/** Put the page's markup (page_markup()) on it, with the Home's scope, styles, scripts and fonts. */
+	private static function write( int $id, int $home, string $markup ): void {
 		global $wpdb;
 		// The design's own markup is written as it is: wp_update_post() would run KSES for someone without unfiltered HTML.
 		$wpdb->update( $wpdb->posts, array( 'post_content' => $markup ), array( 'ID' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -2096,7 +2148,5 @@ final class Team_Pages {
 				update_post_meta( $id, $key, $value );
 			}
 		}
-
-		return true;
 	}
 }

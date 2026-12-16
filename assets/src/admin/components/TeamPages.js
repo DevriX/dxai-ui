@@ -844,6 +844,15 @@ export default function TeamPages( { design: fixed = 0 } ) {
 							) }
 						</Notice>
 					) }
+					{ built.kept.filter( ( k ) => k.why === 'failed' ).length > 0 && (
+						<Notice status="error" isDismissible={ false }>
+							{ sprintf(
+								/* translators: %s: page titles. */
+								__( 'Not made, because the page did not come out as valid blocks; no other page links to it, and one made before is left as it was: %s', 'dx-ui' ),
+								built.kept.filter( ( k ) => k.why === 'failed' ).map( ( k ) => k.title ).join( ', ' )
+							) }
+						</Notice>
+					) }
 					<ul className="dxui-team__links">
 						{ built.pages.map( ( p ) => (
 							<li key={ p.id }>

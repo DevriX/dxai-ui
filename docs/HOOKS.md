@@ -374,7 +374,7 @@ a draft while a person looks at the whole site before it goes live (Network\Site
 @param string $status  'publish'.
 @param int    $home_id The design's Home.
 
-- `src/Pages/Team_Pages.php:2033` — value and arguments: `'publish'`, `$home`
+- `src/Pages/Team_Pages.php:2083` — value and arguments: `'publish'`, `$home`
 - `src/Structures/Site_From_Menu.php:991` — value and arguments: `'publish'`, `$home_id`
 
 ### dx_ui_page_css_trim
@@ -670,7 +670,7 @@ per site above). Only this exact pattern, and only folders PHP may write,
 so another account's on a shared /tmp is left alone.
 
 - `src/Connectors/Zip_Extractor.php:876` — value and arguments: `get_temp_dir()`
-- `uninstall.php:293` — value and arguments: `get_temp_dir()`
+- `uninstall.php:294` — value and arguments: `get_temp_dir()`
 
 ## Actions
 

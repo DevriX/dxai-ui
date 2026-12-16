@@ -93,6 +93,7 @@
 		{ "file": "verify-team-arrange.php", "group": "ci" },
 		{ "file": "verify-import-memory.php", "group": "ci" },
 		{ "file": "verify-team-pages.php", "group": "ci" },
+		{ "file": "verify-team-pages-guard.php", "group": "ci" },
 		{ "file": "verify-font-fallbacks.php", "group": "ci" },
 		{ "file": "verify-late-fonts.php", "group": "ci" },
 		{ "file": "verify-legible-text.php", "group": "ci" },

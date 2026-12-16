@@ -230,7 +230,7 @@ function dx_ui_uninstall_site(): bool {
 
 /**
  * Remove the current site's site-from-menu crawl jobs, their locks and their
- * cron fallback.
+ * cron fallback, and a design's team-pages lock a request left (Team_Run::hold()).
  *
  * A job is one non-autoloaded option named `dx_ui_crawl_job_` plus an id,
  * its lock `dx_ui_crawl_lock_` plus the same id, so they are found by
@@ -246,9 +246,10 @@ function dx_ui_delete_crawl_jobs(): void {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall: a prefix lookup no API offers.
 	$names = (array) $wpdb->get_col(
 		$wpdb->prepare(
-			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
 			$wpdb->esc_like( 'dx_ui_crawl_job_' ) . '%',
-			$wpdb->esc_like( 'dx_ui_crawl_lock_' ) . '%'
+			$wpdb->esc_like( 'dx_ui_crawl_lock_' ) . '%',
+			$wpdb->esc_like( 'dx_ui_team_lock_' ) . '%'
 		)
 	);
 	foreach ( $names as $name ) {
