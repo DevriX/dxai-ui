@@ -20,7 +20,8 @@ use DX_UI\Http\Remote_Client;
  * versions itself. A release counts when it is published (not a draft), its tag is a version (v0.4.0-beta.33) and it carries the
  * ZIP `dx-ui-<version>.zip`. A beta — a version with a "-", or a GitHub pre-release — is offered on the beta channel only: the
  * channel of the version running, unless `dx_ui_update_channel` says otherwise. The releases are read at most once in six hours
- * (once an hour after a failure), in a site transient; "View details" shows the release's notes (plugins_api).
+ * (once an hour after a failure), in a site transient; "View details" shows the release's notes (plugins_api). The ZIP is
+ * installed only when it is the file GitHub lists: its SHA-256 the asset's `digest` (download()).
  */
 final class Github_Updater {
 
@@ -40,6 +41,71 @@ final class Github_Updater {
 	public function register(): void {
 		add_filter( 'update_plugins_github.com', array( self::class, 'update' ), 10, 3 );
 		add_filter( 'plugins_api', array( self::class, 'details' ), 10, 3 );
+		add_filter( 'upgrader_pre_download', array( self::class, 'download' ), 10, 4 );
+	}
+
+	/**
+	 * WordPress is about to download a package to install it (WP_Upgrader::download_package()): one of this plugin's release ZIPs
+	 * is downloaded here, as WordPress would, and kept only when its SHA-256 is the one GitHub lists for it (the asset's
+	 * `digest`, read with the releases); else nothing is installed and the update says why. A file changed or cut short on the
+	 * way is not installed. Another package, or a release GitHub lists no digest for, is left to WordPress as before.
+	 *
+	 * @param mixed  $reply      What another filter answered; false when none did.
+	 * @param mixed  $package    The package's URL.
+	 * @param mixed  $upgrader   The WP_Upgrader.
+	 * @param mixed  $hook_extra What WordPress says of the update.
+	 * @return mixed The downloaded file, an error, or $reply.
+	 */
+	public static function download( $reply, $package = '', $upgrader = null, $hook_extra = array() ) {
+		$repo = self::repository();
+		if ( false !== $reply || ! is_string( $package ) || $repo === '' || ! str_starts_with( $package, 'https://github.com/' . $repo . '/releases/download/' ) ) {
+			return $reply;
+		}
+		$listed = self::digest( $package );
+		if ( $listed === '' ) {
+			return $reply;
+		}
+		if ( $upgrader instanceof \WP_Upgrader ) {
+			$upgrader->skin->feedback( 'downloading_package', $package );
+		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		$file = download_url( $package, 300 );
+		if ( is_wp_error( $file ) ) {
+			return new \WP_Error( 'download_failed', $upgrader instanceof \WP_Upgrader ? (string) ( $upgrader->strings['download_failed'] ?? '' ) : __( 'Download failed.', 'dx-ui' ), $file->get_error_message() );
+		}
+		$got = (string) hash_file( 'sha256', $file );
+		if ( ! hash_equals( $listed, $got ) ) {
+			wp_delete_file( $file );
+
+			return new \WP_Error(
+				'dx_ui_update_checksum',
+				sprintf(
+					/* translators: 1: the SHA-256 of the file downloaded, 2: the one GitHub lists. */
+					__( 'The DX UI update was not installed: the file downloaded is not the one GitHub lists (its SHA-256 is %1$s, GitHub lists %2$s). Try the update again.', 'dx-ui' ),
+					$got,
+					$listed
+				)
+			);
+		}
+
+		return $file;
+	}
+
+	/** The SHA-256 GitHub lists for the release asset at $package (its `digest`), lower case; '' when it lists none. */
+	public static function digest( string $package ): string {
+		$repo = self::repository();
+		if ( $repo === '' ) {
+			return '';
+		}
+		foreach ( self::releases( $repo ) as $release ) {
+			foreach ( is_array( $release ) ? (array) ( $release['assets'] ?? array() ) : array() as $asset ) {
+				if ( is_array( $asset ) && ( $asset['browser_download_url'] ?? '' ) === $package ) {
+					return preg_match( '/^sha256:([a-f0-9]{64})$/i', (string) ( $asset['digest'] ?? '' ), $m ) === 1 ? strtolower( $m[1] ) : '';
+				}
+			}
+		}
+
+		return '';
 	}
 
 	/** The repository the updates come from ("owner/name"), or '' when they are switched off. */

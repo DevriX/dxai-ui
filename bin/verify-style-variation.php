@@ -122,7 +122,6 @@ $native['block_title']  = 'Style variation fixture ' . $run;
 $native['slug']         = '/svar-fixture-' . $run . '/';
 $native['source_name']  = 'svar-fixture-' . $run . '.zip';
 $native['chrome']       = \DX_UI\Chrome\Chrome_Choice::KEEP;
-$brand_before           = get_option( Design_Theme_Json::OPTION );
 $created                = ( new Structure_Repository() )->save( $native );
 if ( is_wp_error( $created ) ) {
 	echo '  FAIL  the fixture saves: ' . $created->get_error_message() . "\n";
@@ -130,6 +129,11 @@ if ( is_wp_error( $created ) ) {
 }
 $saved = $created;
 $home  = (int) $created['page_id'];
+// The fixture is the site's brand design from here on, as one that installs the site's header and footer is. Saved with the
+// site's kept, it is not where the site has a brand already (Design_Theme_Json::claim()), and its own page would then change
+// when apply() makes it the brand: this checks what apply() changes for the brand design, not that change.
+Design_Theme_Json::adopt( $home, (string) $native['source_name'] );
+Design_Theme_Json::flush();
 $doc   = Document_Store::load( $home );
 if ( $doc === null ) {
 	echo "  FAIL  the fixture has no document\n";

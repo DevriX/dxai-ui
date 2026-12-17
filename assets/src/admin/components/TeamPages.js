@@ -59,7 +59,7 @@ const libraryWhy = ( lib ) => {
 		case 'theme':
 			return sprintf(
 				/* translators: %s: the name of the active theme. */
-				__( 'This site runs %s. The team\'s own sections are made of the American Restoration theme\'s blocks and styles, so they are used only on that theme: install and activate it to use them. Nothing is lost meanwhile; the pages are made from the Home\'s sections as before.', 'dx-ui' ),
+				__( 'This site runs %s. The team\'s own sections are made of the blocks and styles of the team\'s DX theme, so they are used only on that theme or one built on it: install and activate it to use them. Nothing is lost meanwhile; the pages are made from the Home\'s sections as before.', 'dx-ui' ),
 				lib.theme
 			);
 		case 'industry':
@@ -140,6 +140,9 @@ const menuRowsOf = ( menu ) =>
 export default function TeamPages( { design: fixed = 0 } ) {
 	const [ data, setData ] = useState( null );
 	const [ error, setError ] = useState( '' );
+	// What an action could not do, said beside the buttons it was asked from ('make': plan, estimate, make; 'run': give back),
+	// and the panel stays. `error` is for the design that could not be read.
+	const [ failed, setFailed ] = useState( null );
 	const [ services, setServices ] = useState( '' );
 	const [ places, setPlaces ] = useState( '' );
 	const [ phrase, setPhrase ] = useState( '' );
@@ -262,7 +265,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 
 	function send( action, extra = {} ) {
 		setBusy( action );
-		setError( '' );
+		setFailed( null );
 		const body = { action, design: data.design, wanted: wanted( extra.arr ), mode, library };
 		if ( action === 'estimate' ) {
 			body.price_in = parseFloat( priceIn ) || 0;
@@ -294,7 +297,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 					setData( ( d ) => ( { ...d, existing: res.existing, run: res.run } ) );
 				}
 			} )
-			.catch( ( e ) => setError( e.message ) )
+			.catch( ( e ) => setFailed( { at: action === 'put_back' || action === 'undo' ? 'run' : 'make', message: e.message || __( 'That did not work.', 'dx-ui' ) } ) )
 			.finally( () => setBusy( '' ) );
 	}
 
@@ -311,9 +314,10 @@ export default function TeamPages( { design: fixed = 0 } ) {
 	// The plan again with another choice of where the sections come from (the arrangement a person gave the pages stays).
 	function replan( next ) {
 		setBusy( 'plan' );
+		setFailed( null );
 		apiFetch( { path: base, method: 'POST', data: { action: 'plan', design: data.design, wanted: wanted(), mode: next.mode ?? mode, library: next.library ?? library } } )
 			.then( ( res ) => takePlan( res.plan ) )
-			.catch( ( e ) => setError( e.message ) )
+			.catch( ( e ) => setFailed( { at: 'make', message: e.message || __( 'That did not work.', 'dx-ui' ) } ) )
 			.finally( () => setBusy( '' ) );
 	}
 
@@ -667,6 +671,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 					{ busy === 'build' ? __( 'Making the pages…', 'dx-ui' ) : sprintf( /* translators: %d: number of pages. */ _n( 'Make %d page', 'Make %d pages', total, 'dx-ui' ), total ) }
 				</Button>
 			</div>
+			{ failed && failed.at === 'make' && <Notice status="error" onRemove={ () => setFailed( null ) }>{ failed.message }</Notice> }
 
 			{ plan && (
 				<>
@@ -839,6 +844,15 @@ export default function TeamPages( { design: fixed = 0 } ) {
 							) }
 						</Notice>
 					) }
+					{ built.kept.filter( ( k ) => k.why === 'failed' ).length > 0 && (
+						<Notice status="error" isDismissible={ false }>
+							{ sprintf(
+								/* translators: %s: page titles. */
+								__( 'Not made, because the page did not come out as valid blocks; no other page links to it, and one made before is left as it was: %s', 'dx-ui' ),
+								built.kept.filter( ( k ) => k.why === 'failed' ).map( ( k ) => k.title ).join( ', ' )
+							) }
+						</Notice>
+					) }
 					<ul className="dxui-team__links">
 						{ built.pages.map( ( p ) => (
 							<li key={ p.id }>
@@ -876,7 +890,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 								) ) }
 							</ul>
 							<p className="dxui-muted">
-								{ __( 'Colours, fonts, spacing, how the sections look next to the Home\'s, mobile and speed need a browser to be measured, so they are not shown here: the sections are the Home\'s own, and the plugin\'s quality tool (bin/team-quality.cjs) measures them on a copy of the site.', 'dx-ui' ) }
+								{ __( 'Colours, fonts, spacing, how the sections look next to the Home\'s, mobile and speed need a browser to be measured, so they are not shown here: the sections are the Home\'s own. Open the pages on the site, on a computer and on a phone, to see them.', 'dx-ui' ) }
 							</p>
 						</div>
 					) }
@@ -943,6 +957,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 							</Button>
 						) }
 					</div>
+					{ failed && failed.at === 'run' && <Notice status="error" onRemove={ () => setFailed( null ) }>{ failed.message }</Notice> }
 				</div>
 			) }
 		</section>

@@ -187,7 +187,7 @@ final class Page_Critic {
 		if ( ! $budget->allows( $in, Ai_Budget::NOTES_OUT ) ) {
 			return new \WP_Error( 'dx_ui_critic_cap', __( 'This would pass the ceiling set for one run, so nothing was asked.', 'dx-ui' ), array( 'status' => 402 ) );
 		}
-		$text = $engine->complete( $req['system'], $req['user'], array( 'max_tokens' => 1200 ) ); // phpcs:ignore -- engines have complete(); Copy_Writer::engine() checks.
+		$text = $engine->complete( $req['system'], $req['user'], array( 'max_tokens' => 1200, 'effort' => 'low' ) ); // phpcs:ignore -- engines have complete(); Copy_Writer::engine() checks.
 		$budget->spend( $in, Ai_Budget::NOTES_OUT );
 		if ( is_wp_error( $text ) ) {
 			return $text;

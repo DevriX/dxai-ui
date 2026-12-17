@@ -777,17 +777,71 @@ final class Engine {
 	}
 
 	/**
+	 * What a utility declares, or null when no module knows it, or when what it would declare is not one declaration each
+	 * (safe_declaration()): such a class is reported unresolved and makes no rule.
+	 *
 	 * @return array<string, string>|null
 	 */
 	private function declarations( Candidate $candidate ): ?array {
 		foreach ( $this->modules as $module ) {
 			$found = $module->resolve( $candidate, $this->theme );
 			if ( $found !== null ) {
+				foreach ( $found as $property => $value ) {
+					if ( ! self::safe_declaration( (string) $property, (string) $value ) ) {
+						return null;
+					}
+				}
+
 				return $found;
 			}
 		}
 
 		return null;
+	}
+
+	/**
+	 * Whether a property and its value are one declaration and nothing more. A value comes from the class as written
+	 * (`bg-[…]`, `w-[…]`), and the class from markup a person or an AI wrote: `bg-[red;}html{opacity:0]` declared
+	 * `background-color:red;}html{opacity:0` — the end of the design's scoped rule and a rule of its own for the whole
+	 * page. Arbitrary properties (`[color:…]`) and variants (`[&…]:`) were refused such text already; a value was not.
+	 *
+	 * Refused: a `{` or `}` outside quotes; a `;` outside quotes and brackets (`url(data:…;utf8,…)` and `content-['a;b']`
+	 * keep theirs); brackets or quotes left open, or closed that were not opened; `</style` or `<!--` anywhere, which end
+	 * the <style> element the sheet is written in. A backslash escape is one character, as CSS reads it.
+	 */
+	private static function safe_declaration( string $property, string $value ): bool {
+		if ( preg_match( '/^-{0,2}[A-Za-z][A-Za-z0-9-]*$/', $property ) !== 1 || preg_match( '/<\/style|<!--/i', $value ) === 1 ) {
+			return false;
+		}
+		$open  = array();
+		$quote = '';
+		$len   = strlen( $value );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$char = $value[ $i ];
+			if ( $char === '\\' ) {
+				++$i;
+				continue;
+			}
+			if ( $quote !== '' ) {
+				if ( $char === $quote ) {
+					$quote = '';
+				}
+				continue;
+			}
+			if ( $char === '"' || $char === "'" ) {
+				$quote = $char;
+			} elseif ( $char === '{' || $char === '}' ) {
+				return false;
+			} elseif ( $char === ';' && $open === array() ) {
+				return false;
+			} elseif ( $char === '(' || $char === '[' ) {
+				$open[] = $char === '(' ? ')' : ']';
+			} elseif ( ( $char === ')' || $char === ']' ) && array_pop( $open ) !== $char ) {
+				return false;
+			}
+		}
+
+		return $quote === '' && $open === array();
 	}
 
 	/**

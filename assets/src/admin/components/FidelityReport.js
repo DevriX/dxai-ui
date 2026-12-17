@@ -276,7 +276,8 @@ export default function FidelityReport( { result, harvest, structures, compact, 
 				</div>
 				<dl className="dxui-fidelity-tally">
 					<div>
-						<dt>{ __( 'Sections', 'dx-ui' ) }</dt>
+						{ /* The pieces the import places, the header and footer among them: the sections the design's document reads are fewer. */ }
+						<dt>{ __( 'Pieces', 'dx-ui' ) }</dt>
 						<dd>{ report.sections }</dd>
 					</div>
 					<div>

@@ -28,6 +28,40 @@ final class Team_Run {
 	/** The records of a team page that a run writes, besides its content. */
 	private const KEYS = array( Team_Pages::HASH, Copy_Writer::HASH, Team_Pages::OPS_META, Team_Pages::AI_META, Team_Pages::ARR_META, Team_Chrome::HASH );
 
+	/** An option per design, its value the time it was taken, while one request makes its pages or gives them back. */
+	public const LOCK = 'dx_ui_team_lock_';
+
+	/** A lock older than this is taken over: the request that held it ended without letting it go. */
+	public const LOCK_TTL = 15 * MINUTE_IN_SECONDS;
+
+	/**
+	 * Hold the design's pages for this request: false while another request makes them or gives them back. Two requests at once
+	 * each made the pages (a second at the same addresses, -2), and the second's run replaced the first's, which could not be given
+	 * back then.
+	 */
+	public static function hold( int $home ): bool {
+		$key = self::LOCK . $home;
+		if ( add_option( $key, (string) time(), '', false ) ) {
+			return true;
+		}
+		$was = (string) get_option( $key, '0' );
+		if ( (int) $was > time() - self::LOCK_TTL ) {
+			return false;
+		}
+		// One request takes an old lock over: the one whose write still finds the time it read.
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a compare-and-set no API offers.
+		$took = (int) $wpdb->update( $wpdb->options, array( 'option_value' => (string) time() ), array( 'option_name' => $key, 'option_value' => $was ) );
+		wp_cache_delete( $key, 'options' );
+
+		return $took === 1;
+	}
+
+	/** Let the design's pages go (hold()). */
+	public static function release( int $home ): void {
+		delete_option( self::LOCK . $home );
+	}
+
 	/**
 	 * The posts a run may write, as they are before it: the Home and the pages already made for it.
 	 *

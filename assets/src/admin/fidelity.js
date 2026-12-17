@@ -83,7 +83,8 @@ export function measureFidelity( result, harvest, structures ) {
 		links: Number( summary.links ?? ( harvest?.links || [] ).length ) || 0,
 	};
 
-	const sections = Array.isArray( structures ) ? structures : [];
+	// The skip link and the box under a fixed header open the page; they are not sections (Section_Library::opening_pieces()).
+	const sections = ( Array.isArray( structures ) ? structures : [] ).filter( ( item ) => ! item?.opens_page );
 	const parts = sections.filter( ( item ) => item?.type === 'header' || item?.type === 'footer' ).length;
 
 	/*

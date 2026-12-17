@@ -189,15 +189,20 @@ export function formatDuration( ms ) {
 	return Math.floor( m / 60 ) + ':' + String( m % 60 ).padStart( 2, '0' ) + ':' + s;
 }
 
+/** A size in bytes as the person reads it: their language's unit and their locale's digits. */
 export function formatBytes( bytes ) {
 	const n = Number( bytes ) || 0;
+	const num = ( v, digits ) => v.toLocaleString( undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits } );
 	if ( n >= 1048576 ) {
-		return ( n / 1048576 ).toFixed( n >= 10485760 ? 0 : 1 ) + ' MB';
+		/* translators: %s: a size in megabytes. */
+		return sprintf( __( '%s MB', 'dx-ui' ), num( n / 1048576, n >= 10485760 ? 0 : 1 ) );
 	}
 	if ( n >= 1024 ) {
-		return Math.round( n / 1024 ) + ' KB';
+		/* translators: %s: a size in kilobytes. */
+		return sprintf( __( '%s KB', 'dx-ui' ), num( Math.round( n / 1024 ), 0 ) );
 	}
-	return n + ' B';
+	/* translators: %s: a size in bytes. */
+	return sprintf( __( '%s B', 'dx-ui' ), num( n, 0 ) );
 }
 
 /* ------------------------------------------------------------------ */
@@ -1271,21 +1276,228 @@ export function crawlStepText( p, engine ) {
 	}
 }
 
-/** Counts for the summary, from the save response merged with the crawl. */
+/**
+ * Counts for the summary, from the save response merged with the crawl. A page an earlier import made is updated in place, and
+ * counted apart (`updated`, by kind in `again`) from the pages this import created (`pages`, by kind in `made`): a re-import
+ * said "1 page created" for a page it only updated. The save names those pages (structures.updated_page_ids) and the crawl marks
+ * its rows (`updated`).
+ */
 export function summaryCounts( saved ) {
 	const s = saved || {};
-	const extra = Array.isArray( s.structures?.extra_page_ids ) ? s.structures.extra_page_ids.length : 0;
-	const crawled = Array.isArray( s.pages_created ) ? s.pages_created.length : 0;
+	const rows = Array.isArray( s.pages_created ) ? s.pages_created : [];
+	const crawledIds = new Set( rows.map( ( row ) => Number( row?.id ) ) );
+	const updatedIds = new Set( ( Array.isArray( s.structures?.updated_page_ids ) ? s.structures.updated_page_ids : [] ).map( Number ) );
+	// A save that ran the crawl itself lists the crawled pages among its extra pages too: each is counted once, as crawled.
+	const extraIds = ( Array.isArray( s.structures?.extra_page_ids ) ? s.structures.extra_page_ids : [] ).map( Number ).filter( ( id ) => ! crawledIds.has( id ) );
 	const main = s.page?.id ? 1 : 0;
+	const mainAgain = main && updatedIds.has( Number( s.page.id ) ) ? 1 : 0;
+	const again = {
+		main: mainAgain,
+		extra: extraIds.filter( ( id ) => updatedIds.has( id ) ).length,
+		crawled: rows.filter( ( row ) => row?.updated ).length,
+	};
+	const made = {
+		main: main - mainAgain,
+		extra: extraIds.length - again.extra,
+		crawled: rows.length - again.crawled,
+	};
 	return {
 		main,
-		extra,
-		crawled,
-		pages: main + extra + crawled,
+		extra: extraIds.length,
+		crawled: rows.length,
+		pages: made.main + made.extra + made.crawled,
+		updated: again.main + again.extra + again.crawled,
+		made,
+		again,
 		restyled: Number( s.pages_restyled || 0 ),
 		// How they were built: 'design' (from the design's own sections, no AI) or an AI engine's id.
 		restyleEngine: String( s.restyle_engine || '' ),
 		errors: Array.isArray( s.crawl_errors ) ? s.crawl_errors.length : 0,
 		skipped: Array.isArray( s.pages_skipped ) ? s.pages_skipped.filter( ( p ) => p && p.reason !== 'home' ).length : 0,
 	};
+}
+
+/**
+ * What the import checks found wrong on the saved page (Import_Audit::page():
+ * an image with no source, a template part that is missing, source code as
+ * copy…). Notices are measurements, not findings, and are left out.
+ */
+export function auditFindings( saved ) {
+	const list = saved?.audit?.findings;
+	return Array.isArray( list ) ? list.filter( ( f ) => f && ( f.check || f.detail ) ) : [];
+}
+
+/**
+ * The import's other pages the checks found something on, a page each (the
+ * save's and the crawl's `audits`: Converter_Controller::page_audits()): a
+ * whole site's import said only what was found on its Home. The Home is left
+ * out (auditFindings() has it), and so is a page listed twice.
+ *
+ * @param {Object} saved The save response, merged with the crawl.
+ * @return {Array<{id:number, title:string, edit:string, view:string, findings:Array<Object>}>} One row a page.
+ */
+export function pageAudits( saved ) {
+	const home = Number( saved?.page?.id ) || 0;
+	const seen = new Set();
+	const out = [];
+	( Array.isArray( saved?.audits ) ? saved.audits : [] ).forEach( ( row ) => {
+		const id = Number( row?.id ) || 0;
+		const findings = Array.isArray( row?.checks?.findings ) ? row.checks.findings.filter( ( f ) => f && ( f.check || f.detail ) ) : [];
+		if ( id < 1 || id === home || seen.has( id ) || findings.length === 0 ) {
+			return;
+		}
+		seen.add( id );
+		out.push( { id, title: row.title || '', edit: row.edit || '', view: row.view || '', findings } );
+	} );
+	return out;
+}
+
+/**
+ * Where a finding of the Home's checks is fixed (the save's `audit`, which
+ * names no link): the page's editor for one in its own content, the header's
+ * or the footer's for one there (`page.edit_header` / `edit_footer`), but not
+ * Appearance › Menus, where no picture or text of the header is. A finding a
+ * tab of the design fixes (`editability`: the Blocks tab) and one about the
+ * whole import have none.
+ *
+ * @param {Object} finding A finding: check, where.
+ * @param {Object} saved   The save response.
+ * @return {string} A URL, or ''.
+ */
+export function homeFindingLink( finding, saved ) {
+	const page = saved?.page || {};
+	const where = finding?.where || 'page';
+	if ( ! finding || finding.check === 'editability' || finding.check === 'page' ) {
+		return '';
+	}
+	if ( where === 'header' ) {
+		return page.edit_header && ! /nav-menus\.php/.test( page.edit_header ) ? page.edit_header : '';
+	}
+	if ( where === 'footer' ) {
+		return page.edit_footer || '';
+	}
+	return page.edit || '';
+}
+
+/**
+ * The words of a finding's link: where it leads.
+ *
+ * @param {Object} finding A finding: where.
+ * @return {string} The link's words.
+ */
+export function findingLinkLabel( finding ) {
+	const where = finding?.where || 'page';
+	if ( where === 'header' ) {
+		return __( 'Edit the header', 'dx-ui' );
+	}
+	if ( where === 'footer' ) {
+		return __( 'Edit the footer', 'dx-ui' );
+	}
+	return __( 'Edit the page', 'dx-ui' );
+}
+
+/**
+ * The save's `audits` and a crawl's, as one list: the crawl's finishing pass
+ * checks the pages it built from the old site, after the save checked its own.
+ *
+ * @param {Array} base  The save's `audits`.
+ * @param {Array} crawl The crawl result's `audits`.
+ * @return {Array} Both, the save's first.
+ */
+export function mergeAudits( base, crawl ) {
+	return [ ...( Array.isArray( base ) ? base : [] ), ...( Array.isArray( crawl ) ? crawl : [] ) ];
+}
+
+/**
+ * Whether the end of an import has something to look at. A finding of the
+ * import checks is one: the screen said "It is in WordPress" in green over a
+ * page whose header had lost its logo, with the finding in a closed Details.
+ *
+ * @param {Object} saved   The save response, merged with the crawl.
+ * @param {Object} context crawlStopped, report (chromeReport()), outcome (chromeOutcome()).
+ */
+export function summaryProblems( saved, { crawlStopped, report, outcome } = {} ) {
+	const r = report || {};
+	const o = outcome || {};
+	const part = ( p ) => Boolean( o[ p ] && ( o[ p ].refused || o[ p ].differs ) );
+	return summaryCounts( saved ).errors > 0 || auditFindings( saved ).length > 0 || pageAudits( saved ).length > 0 || Boolean( crawlStopped ) ||
+		Boolean( r.menusError ) || Boolean( r.widgetsError ) || part( 'header' ) || part( 'footer' );
+}
+
+/**
+ * Which design is the site's brand after an import, in one sentence
+ * (Design_Theme_Json::claim(): the save's `brand`). A design takes the brand
+ * when the site has none, when it is the brand already, or when the import
+ * installs the site's header and footer from it; otherwise the brand stays
+ * where it was and is named. Empty when the save did not say (an older
+ * server).
+ */
+export function brandLine( brand ) {
+	const action = brand && brand.action;
+	const title = brand && typeof brand.title === 'string' ? brand.title.trim() : '';
+	const previous = brand && brand.previous && typeof brand.previous.title === 'string' ? brand.previous.title.trim() : '';
+	switch ( action ) {
+		case 'adopted':
+			return __( 'This site had no brand, so the design’s colours are now its presets in Styles.', 'dx-ui' );
+		case 'updated':
+			return __( 'The design is the site’s brand; its presets in Styles were updated.', 'dx-ui' );
+		case 'replaced':
+			return previous
+				? sprintf( /* translators: %s: the title of the page whose design was the brand before */ __( 'The design is now the site’s brand, in place of “%s”: its colours are the presets in Styles.', 'dx-ui' ), previous )
+				: __( 'The design is now the site’s brand, in place of the one before: its colours are the presets in Styles.', 'dx-ui' );
+		case 'unchanged':
+			return title
+				? sprintf( /* translators: %s: the title of the page whose design is the site's brand */ __( 'The site’s brand is still “%s”, because the site’s header and footer were kept; the page uses the design’s colours from its own stylesheet.', 'dx-ui' ), title )
+				: __( 'The site’s brand was left as it was; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
+		case 'theme':
+			return __( 'The theme keeps its own colour palette; the page uses the design’s colours from its own stylesheet.', 'dx-ui' );
+		default:
+			return '';
+	}
+}
+
+/**
+ * Where a design that left the brand to another is made the site's look
+ * after all: its own page in DX › Designs, whose Overview has "Apply as the
+ * site's style" (Style_Variation::apply(), which makes it the brand as well).
+ * Only when the brand stayed with another design; '' otherwise, or when the
+ * screen has no link to Designs.
+ */
+export function brandApplyUrl( brand, pageId, designs ) {
+	const id = Number( pageId );
+	return brand && brand.action === 'unchanged' && id > 0 && typeof designs === 'string' && designs !== '' ? designs + '#/design/' + id : '';
+}
+
+/**
+ * "Build my site", once a press (QuickStart): when the import makes pages, they are first held as drafts for the person to see
+ * (hold(), Network\Site_Review), and then the site is saved (build()). A press while that runs does nothing: the button is
+ * only disabled once the save has started, so a second press used to start a second save. When the pages cannot be held
+ * nothing is saved, since they would be published unseen, and fail() says so.
+ *
+ * @param {{running: boolean}} guard  Kept across presses (a ref's current).
+ * @param {boolean}            pages  Whether the import makes pages.
+ * @param {{hold: Function, build: Function, fail: Function}} steps hold() resolves to whether the pages are held.
+ * @return {Promise<boolean>} Whether the save was started.
+ */
+export function buildOnce( guard, pages, { hold, build, fail } ) {
+	if ( guard.running ) {
+		return Promise.resolve( false );
+	}
+	guard.running = true;
+	return ( pages ? Promise.resolve().then( hold ) : Promise.resolve( true ) )
+		.then(
+			( held ) => held,
+			() => false
+		)
+		.then( ( held ) => {
+			if ( ! held ) {
+				fail();
+				return false;
+			}
+			build();
+			return true;
+		} )
+		.finally( () => {
+			guard.running = false;
+		} );
 }

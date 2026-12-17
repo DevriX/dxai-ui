@@ -580,6 +580,14 @@ final class Tsx_Section_Splitter {
 				$quote = $char;
 				continue;
 			}
+			// A JSX element is skipped whole: a quote in its text is no string (`=> <h2>Since the '90s</h2>;`).
+			if ( $char === '<' ) {
+				$stop = Jsx_Scan::element_at( $source, $i );
+				if ( $stop > $i ) {
+					$i = $stop - 1;
+					continue;
+				}
+			}
 			if ( $char === '(' || $char === '[' || $char === '{' ) {
 				++$depth;
 				continue;
@@ -615,92 +623,11 @@ final class Tsx_Section_Splitter {
 		return $length;
 	}
 
+	/**
+	 * Where the bracket at $open closes, comments skipped, or -1. JSX text is text: a quote in it opens no string (Jsx_Scan).
+	 */
 	private static function matching_end( string $source, int $open ): int {
-		$pairs  = array(
-			'{' => '}',
-			'[' => ']',
-			'(' => ')',
-		);
-		$open_ch = $source[ $open ];
-		if ( ! isset( $pairs[ $open_ch ] ) ) {
-			return -1;
-		}
-
-		$stack     = array( $pairs[ $open_ch ] );
-		$length    = strlen( $source );
-		$in_string = '';
-		$escape    = false;
-		$in_line   = false;
-		$in_block  = false;
-
-		for ( $i = $open + 1; $i < $length; $i++ ) {
-			$char = $source[ $i ];
-			$next = $i + 1 < $length ? $source[ $i + 1 ] : '';
-
-			if ( $in_line ) {
-				if ( $char === "\n" ) {
-					$in_line = false;
-				}
-				continue;
-			}
-			if ( $in_block ) {
-				if ( $char === '*' && $next === '/' ) {
-					$in_block = false;
-					++$i;
-				}
-				continue;
-			}
-			if ( $in_string !== '' ) {
-				if ( $escape ) {
-					$escape = false;
-					continue;
-				}
-				if ( $char === '\\' && $in_string !== '`' ) {
-					$escape = true;
-					continue;
-				}
-				if ( $char === $in_string ) {
-					$in_string = '';
-				}
-				continue;
-			}
-
-			if ( $char === '/' && $next === '/' ) {
-				$in_line = true;
-				++$i;
-				continue;
-			}
-			if ( $char === '/' && $next === '*' ) {
-				$in_block = true;
-				++$i;
-				continue;
-			}
-			if ( $char === '"' || $char === '`' ) {
-				$in_string = $char;
-				continue;
-			}
-			if ( $char === "'" ) {
-				$prev = $i > 0 ? $source[ $i - 1 ] : '';
-				if ( preg_match( '/[A-Za-z]/', $prev ) && preg_match( '/[A-Za-z]/', $next ) ) {
-					continue;
-				}
-				$in_string = "'";
-				continue;
-			}
-
-			if ( isset( $pairs[ $char ] ) ) {
-				$stack[] = $pairs[ $char ];
-				continue;
-			}
-			if ( $stack !== array() && $char === $stack[ count( $stack ) - 1 ] ) {
-				array_pop( $stack );
-				if ( $stack === array() ) {
-					return $i;
-				}
-			}
-		}
-
-		return -1;
+		return Jsx_Scan::close( $source, $open, true );
 	}
 
 	/**

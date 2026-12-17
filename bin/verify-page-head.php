@@ -18,6 +18,9 @@
  *
  * The plugin's small stylesheets say where their file is, so WordPress writes them into the page (wp_maybe_inline_styles, smallest
  * first, within its size limit) instead of four requests the first paint waited for (T5.3): the plugin's own only, with what they need.
+ * Those of its assets/css folder go in without their comments and spaces (Inline_Styles::minify(), checked in a browser by
+ * bin/verify-css-minify.cjs); what is added after them, and any other sheet, as it is. With SCRIPT_DEBUG on (wp-env's default,
+ * so CI's) they go in as written, and that is what is checked there.
  *
  * Makes the pages and deletes them, also when a check dies half-way. Exit code 1 when a check fails.
  *
@@ -352,7 +355,12 @@ wp_register_style( 'dx-ui-test-php', DX_UI_URL . 'dx-ui.php', array(), '1' );
 // A stylesheet that exists, reached from the plugin's address by climbing out of it: WordPress's own dashicons.css.
 wp_register_style( 'dx-ui-test-up', DX_UI_URL . 'assets/css/../../../../../wp-includes/css/dashicons.css', array(), '1' );
 wp_register_style( 'test-theme-sheet', get_stylesheet_directory_uri() . '/style.css', array(), '1' );
-foreach ( array( 'dx-ui-test-sheet', 'dx-ui-test-print', 'dx-ui-test-php', 'dx-ui-test-up', 'test-theme-sheet' ) as $h ) {
+// A small sheet that is not the plugin's, which WordPress writes into the page too (its path given here, as core gives its blocks').
+wp_register_style( 'test-core-sheet', includes_url( 'blocks/paragraph/style.css' ), array(), '1' );
+wp_style_add_data( 'test-core-sheet', 'path', ABSPATH . WPINC . '/blocks/paragraph/style.css' );
+// …and a rule added to one of the plugin's, after its file.
+wp_add_inline_style( 'dx-ui-test-sheet', "/* added */\n.dxui-added  { color : red ; }" );
+foreach ( array( 'dx-ui-test-sheet', 'dx-ui-test-print', 'dx-ui-test-php', 'dx-ui-test-up', 'test-theme-sheet', 'test-core-sheet' ) as $h ) {
 	wp_enqueue_style( $h );
 }
 $styles = wp_styles();
@@ -375,7 +383,34 @@ $head = $GLOBALS['wp_filter']['wp_head']->callbacks[1] ?? array();
 $keys = array_keys( $head );
 $at   = static fn( string $fn ) => array_search( $fn, $keys, true );
 $expect( 'it is marked at the end of wp_enqueue_scripts, which WordPress runs in wp_head before it decides (both at priority 1)', PHP_INT_MAX === has_action( 'wp_enqueue_scripts', array( Inline_Styles::class, 'mark' ) ) && false !== $at( 'wp_enqueue_scripts' ) && false !== $at( 'wp_maybe_inline_styles' ) && $at( 'wp_enqueue_scripts' ) < $at( 'wp_maybe_inline_styles' ), wp_json_encode( $keys ) );
-foreach ( array( 'dx-ui-test-sheet', 'dx-ui-test-dep', 'dx-ui-test-print', 'dx-ui-test-php', 'dx-ui-test-up', 'test-theme-sheet' ) as $h ) {
+
+// What WordPress read from the files, and what was added after them, before they are made compact.
+$inline  = static fn( string $h ): array => array_values( (array) ( $styles->registered[ $h ]->extra['after'] ?? array() ) );
+$read    = array(
+	'sheet' => $inline( 'dx-ui-test-sheet' ),
+	'dep'   => $inline( 'dx-ui-test-dep' ),
+	'core'  => $inline( 'test-core-sheet' ),
+);
+$expect( 'the plugin\'s sheets go in as their files are written, with comments (the checks below can fail)', str_contains( (string) ( $read['sheet'][0] ?? '' ), '/*' ) && str_contains( (string) ( $read['dep'][0] ?? '' ), '/*' ) && false === $styles->registered['test-core-sheet']->src );
+Inline_Styles::compact();
+$now = array(
+	'sheet' => $inline( 'dx-ui-test-sheet' ),
+	'dep'   => $inline( 'dx-ui-test-dep' ),
+	'core'  => $inline( 'test-core-sheet' ),
+);
+if ( defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG ) {
+	$expect( 'with SCRIPT_DEBUG on, a sheet of the plugin goes in as WordPress read it, comments and all', $now['sheet'] === $read['sheet'] && $now['dep'] === $read['dep'] && str_contains( $now['sheet'][0] . $now['dep'][0], '/*' ) );
+} else {
+	$expect( 'made compact, a sheet of the plugin goes in without its comments and spaces: what minify() makes of what WordPress read', $now['sheet'][0] === Inline_Styles::minify( (string) $read['sheet'][0] ) && $now['dep'][0] === Inline_Styles::minify( (string) $read['dep'][0] ) && ! str_contains( $now['sheet'][0] . $now['dep'][0], '/*' ) && ! str_contains( $now['sheet'][0], "\n" ) );
+}
+printf( "  (dynamic.css %s bytes in, %s now; blank-canvas.css %s, %s)\n", number_format( strlen( (string) $read['sheet'][0] ) ), number_format( strlen( $now['sheet'][0] ) ), number_format( strlen( (string) $read['dep'][0] ) ), number_format( strlen( $now['dep'][0] ) ) );
+$expect( '…and what was added after its file is left as it was added', array_slice( $now['sheet'], 1 ) === array_slice( $read['sheet'], 1 ) && in_array( "/* added */\n.dxui-added  { color : red ; }", $now['sheet'], true ) );
+$expect( 'a small sheet that is not the plugin\'s, written into the page by WordPress, is left as it is', $now['core'] === $read['core'] && $now['core'] !== array() );
+$expect( 'the theme\'s sheet, still a file, is left as it is', is_string( $styles->registered['test-theme-sheet']->src ) && '' !== $styles->registered['test-theme-sheet']->src );
+Inline_Styles::compact();
+$expect( 'made compact again, nothing changes', $inline( 'dx-ui-test-sheet' ) === $now['sheet'] && $inline( 'dx-ui-test-dep' ) === $now['dep'] );
+$expect( 'it is made compact in wp_head and wp_footer right after WordPress writes the sheets in (priority 1), before they print', 2 === has_action( 'wp_head', array( Inline_Styles::class, 'compact' ) ) && 2 === has_action( 'wp_footer', array( Inline_Styles::class, 'compact' ) ) && 1 === has_action( 'wp_head', 'wp_maybe_inline_styles' ) && 1 === has_action( 'wp_footer', 'wp_maybe_inline_styles' ) && 8 === has_action( 'wp_head', 'wp_print_styles' ) );
+foreach ( array( 'dx-ui-test-sheet', 'dx-ui-test-dep', 'dx-ui-test-print', 'dx-ui-test-php', 'dx-ui-test-up', 'test-theme-sheet', 'test-core-sheet' ) as $h ) {
 	wp_dequeue_style( $h );
 	wp_deregister_style( $h );
 }

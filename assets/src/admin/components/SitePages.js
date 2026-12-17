@@ -31,6 +31,37 @@ const PHASE = {
 	save: __( 'Saving', 'dx-ui' ),
 };
 
+/*
+ * The imports running, by design. A run goes on when its tab is left (the tab's panel is unmounted) or another design is
+ * opened, and the panel shows it again when it is back: the run is not the panel's. A run that ended while no panel showed it
+ * is kept until one does.
+ */
+const runs = new Map();
+
+function tell( run ) {
+	run.watchers.forEach( ( fn ) => fn( run ) );
+}
+
+function advance( run ) {
+	apiFetch( { path: '/dx-ui/v1/crawl-step', method: 'POST', data: { job: run.job } } )
+		.then( ( res ) => {
+			run.progress = res;
+			if ( res.done ) {
+				run.result = res.result || {};
+				run.over = true;
+			}
+			tell( run );
+			if ( ! run.over ) {
+				setTimeout( () => advance( run ), 400 );
+			}
+		} )
+		.catch( ( err ) => {
+			run.error = ( err && err.message ) || __( 'The import stopped. Start it again — pages already built are kept and updated in place.', 'dx-ui' );
+			run.over = true;
+			tell( run );
+		} );
+}
+
 export default function SitePages( { design: fixed = 0 } ) {
 	const [ designs, setDesigns ] = useState( null );
 	const [ home, setHome ] = useState( fixed );
@@ -45,6 +76,8 @@ export default function SitePages( { design: fixed = 0 } ) {
 	// Build the chosen pages again even where someone edited them since their import (their edits are replaced).
 	const [ rebuildEdited, setRebuildEdited ] = useState( false );
 	const live = useRef( true );
+	// Stops showing the run the panel follows (follow()).
+	const watching = useRef( null );
 
 	useEffect( () => {
 		live.current = true;
@@ -79,11 +112,50 @@ export default function SitePages( { design: fixed = 0 } ) {
 			.catch( ( err ) => setError( ( err && err.message ) || __( 'Could not read the design’s links.', 'dx-ui' ) ) );
 	}
 
+	// The panel shows a run (runs) while it is mounted: its progress, its end, what stopped it. A run it saw end is let go.
+	function follow( run, at ) {
+		unfollow();
+		const show = ( r ) => {
+			if ( r.error ) {
+				setError( r.error );
+				setProgress( null );
+			} else {
+				setProgress( r.progress );
+			}
+			if ( r.result ) {
+				setResult( r.result );
+				load( at );
+			}
+			if ( r.over ) {
+				runs.delete( at );
+			}
+		};
+		run.watchers.add( show );
+		watching.current = () => run.watchers.delete( show );
+		show( run );
+	}
+
+	function unfollow() {
+		if ( watching.current ) {
+			watching.current();
+			watching.current = null;
+		}
+	}
+
 	useEffect( () => {
 		if ( home ) {
 			load( home );
 		}
 	}, [ home ] );
+
+	// A run of this design's pages started before the panel was left: shown again, and followed.
+	useEffect( () => {
+		const run = home ? runs.get( home ) : null;
+		if ( run ) {
+			follow( run, home );
+		}
+		return unfollow;
+	}, [ home ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	if ( designs === null || designs.length === 0 ) {
 		return null;
@@ -93,35 +165,27 @@ export default function SitePages( { design: fixed = 0 } ) {
 	const paths = pages.filter( ( p ) => chosen[ p.path ] ).map( ( p ) => p.path );
 	const running = Boolean( progress && ! progress.done );
 
-	function step( job ) {
-		apiFetch( { path: '/dx-ui/v1/crawl-step', method: 'POST', data: { job } } )
-			.then( ( res ) => {
-				if ( ! live.current ) {
-					return;
-				}
-				setProgress( res );
-				if ( res.done ) {
-					setResult( res.result || {} );
-					load( home );
-					return;
-				}
-				setTimeout( () => step( job ), 400 );
-			} )
-			.catch( ( err ) => {
-				setError( ( err && err.message ) || __( 'The import stopped. Start it again — pages already built are kept and updated in place.', 'dx-ui' ) );
-				setProgress( null );
-			} );
-	}
-
 	function start() {
 		setError( '' );
 		setResult( null );
-		setProgress( { index: 0, total: paths.length, phase: 'fetch', label: '' } );
-		apiFetch( { path: '/dx-ui/v1/site-pages', method: 'POST', data: { home, paths, rebuild_edited: rebuildEdited } } )
-			.then( ( res ) => step( res.job ) )
+		const first = { index: 0, total: paths.length, phase: 'fetch', label: '' };
+		setProgress( first );
+		const at = home;
+		apiFetch( { path: '/dx-ui/v1/site-pages', method: 'POST', data: { home: at, paths, rebuild_edited: rebuildEdited } } )
+			.then( ( res ) => {
+				// The steps run outside the panel (runs), so leaving the tab does not stop them.
+				const run = { job: res.job, progress: first, result: null, error: '', over: false, watchers: new Set() };
+				runs.set( at, run );
+				if ( live.current ) {
+					follow( run, at );
+				}
+				advance( run );
+			} )
 			.catch( ( err ) => {
-				setError( ( err && err.message ) || __( 'Could not start the import.', 'dx-ui' ) );
-				setProgress( null );
+				if ( live.current ) {
+					setError( ( err && err.message ) || __( 'Could not start the import.', 'dx-ui' ) );
+					setProgress( null );
+				}
 			} );
 	}
 

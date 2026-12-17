@@ -582,7 +582,7 @@ final class Site_Footer_Block {
 	 * stylesheet with its tokens. A post that holds the block already has all
 	 * of it, and gets nothing here.
 	 *
-	 * With them, the preset text colours pointed back at the design's tokens
+	 * With them, the preset colours pointed back at the design's tokens
 	 * when the design is not the brand: `has-sky-74-color` names a brand
 	 * preset the site may not define (measured: `--wp--preset--color--sky-74`
 	 * empty in the canvas, and the footer's grey text came out in the
@@ -597,7 +597,8 @@ final class Site_Footer_Block {
 		}
 		$rules   = array();
 		$presets = array();
-		self::collect_rules( parse_blocks( self::markup() ), $rules, $presets );
+		$fills   = array();
+		self::collect_rules( parse_blocks( self::markup() ), $rules, $presets, $fills );
 		$links = '';
 		$css   = '';
 		if ( $framed ) {
@@ -614,16 +615,17 @@ final class Site_Footer_Block {
 		foreach ( $rules as $class => $declarations ) {
 			$css .= Style_Rules::rule( $class, $declarations );
 		}
-		$css .= self::fallback_css( $presets, (int) ( $footer['page_id'] ?? 0 ), self::scope( $footer ) );
+		$css .= self::fallback_css( $presets, $fills, (int) ( $footer['page_id'] ?? 0 ), self::scope( $footer ) );
 
 		// rule() escapes every `<`, and design_css() every `</style`.
 		return $links . ( $css === '' ? '' : '<style id="dx-ui-site-footer-preview-rules">' . $css . '</style>' );
 	}
 
 	/**
-	 * The preset text colours of some footer markup pointed back at the
-	 * design's tokens, for a page whose design is no longer the brand — the
-	 * rules Style_Rules::rules_css() writes for a page's own content. The
+	 * The preset colours of some footer markup — text and background —
+	 * pointed back at the design's tokens, for a page whose design is no
+	 * longer the brand: the rules Style_Rules::preset_fallback_css() writes
+	 * for a page's own content. The
 	 * brand is the last design imported (Design_Theme_Json); a footer stays
 	 * until a design with a footer replaces it, so its design and the brand
 	 * can differ, and then `has-sky-74-color` names a preset the site no
@@ -636,36 +638,39 @@ final class Site_Footer_Block {
 	public static function preset_fallbacks( string $markup, int $page_id, int $scope, string $prefix = '' ): string {
 		$rules   = array();
 		$presets = array();
-		self::collect_rules( parse_blocks( $markup ), $rules, $presets );
+		$fills   = array();
+		self::collect_rules( parse_blocks( $markup ), $rules, $presets, $fills );
 
-		return self::fallback_css( $presets, $page_id, $scope, $prefix );
+		return self::fallback_css( $presets, $fills, $page_id, $scope, $prefix );
 	}
 
 	/**
-	 * @param array<string, bool> $presets Preset slugs.
+	 * Style_Rules::preset_fallback_css() for the footer's design. It wrote the
+	 * text colours alone, and every one of them, so a background colour the
+	 * new brand lacks left the footer's band transparent, and a theme colour
+	 * a block was given pointed at a token no design defines.
+	 *
+	 * @param array<string, bool> $presets Text colour preset slugs.
+	 * @param array<string, bool> $fills   Background colour preset slugs.
 	 */
-	private static function fallback_css( array $presets, int $page_id, int $scope, string $prefix = '' ): string {
-		if ( $presets === array() || $page_id < 1 || Token_Styles::is_brand( $page_id ) ) {
+	private static function fallback_css( array $presets, array $fills, int $page_id, int $scope, string $prefix = '' ): string {
+		if ( ( $presets === array() && $fills === array() ) || $page_id < 1 || Token_Styles::is_brand( $page_id ) ) {
 			return '';
 		}
-		$scope = $scope > 0 ? $scope : $page_id;
-		$css   = '';
-		foreach ( array_keys( $presets ) as $slug ) {
-			$css .= $prefix . '.dx-ui.dx-ui--' . $scope . ' .has-' . $slug . '-color{color:var(--dxui-' . $slug . ') !important}';
-		}
 
-		return $css;
+		return Style_Rules::preset_fallback_css( $scope > 0 ? $scope : $page_id, $presets, $fills, $prefix );
 	}
 
 	/**
 	 * The dxuiCss and dxuiInner rules of some blocks, by class, and the
-	 * preset text colours they use.
+	 * preset text and background colours they use.
 	 *
 	 * @param array<int, mixed>     $blocks
 	 * @param array<string, string> $rules   Filled in place.
-	 * @param array<string, bool>   $presets Filled in place.
+	 * @param array<string, bool>   $presets Filled in place: text colours.
+	 * @param array<string, bool>   $fills   Filled in place: background colours.
 	 */
-	private static function collect_rules( array $blocks, array &$rules, array &$presets ): void {
+	private static function collect_rules( array $blocks, array &$rules, array &$presets, array &$fills ): void {
 		foreach ( $blocks as $block ) {
 			if ( ! is_array( $block ) ) {
 				continue;
@@ -683,7 +688,10 @@ final class Site_Footer_Block {
 			if ( is_string( $attrs['textColor'] ?? null ) && $attrs['textColor'] !== '' ) {
 				$presets[ sanitize_key( $attrs['textColor'] ) ] = true;
 			}
-			self::collect_rules( (array) ( $block['innerBlocks'] ?? array() ), $rules, $presets );
+			if ( is_string( $attrs['backgroundColor'] ?? null ) && $attrs['backgroundColor'] !== '' ) {
+				$fills[ sanitize_key( $attrs['backgroundColor'] ) ] = true;
+			}
+			self::collect_rules( (array) ( $block['innerBlocks'] ?? array() ), $rules, $presets, $fills );
 		}
 	}
 

@@ -21,7 +21,8 @@ use DX_UI\Pages\Template;
  * POST   /libraries/{slug}/build      built again.
  * DELETE /libraries/{slug}            gone, with everything in it.
  *
- * Administrators only: the files are another site's data, read as blocks and never run.
+ * Administrators only: the files are another site's data, read as blocks and never run. Only one who may write unfiltered HTML makes,
+ * adds to, builds or removes a library (write_permissions()).
  */
 final class Libraries_Controller {
 
@@ -45,7 +46,7 @@ final class Libraries_Controller {
 				array(
 					'methods'             => \WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create' ),
-					'permission_callback' => array( $this, 'permissions' ),
+					'permission_callback' => array( $this, 'write_permissions' ),
 					'args'                => array(
 						'label'   => array(
 							'type'    => 'string',
@@ -76,7 +77,7 @@ final class Libraries_Controller {
 				array(
 					'methods'             => \WP_REST_Server::DELETABLE,
 					'callback'            => array( $this, 'remove' ),
-					'permission_callback' => array( $this, 'permissions' ),
+					'permission_callback' => array( $this, 'write_permissions' ),
 					'args'                => $slug,
 				),
 			)
@@ -87,7 +88,7 @@ final class Libraries_Controller {
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
 				'callback'            => array( $this, 'add' ),
-				'permission_callback' => array( $this, 'permissions' ),
+				'permission_callback' => array( $this, 'write_permissions' ),
 				'args'                => $slug,
 			)
 		);
@@ -97,7 +98,7 @@ final class Libraries_Controller {
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
 				'callback'            => array( $this, 'build' ),
-				'permission_callback' => array( $this, 'permissions' ),
+				'permission_callback' => array( $this, 'write_permissions' ),
 				'args'                => $slug,
 			)
 		);
@@ -110,6 +111,18 @@ final class Libraries_Controller {
 		}
 
 		return new \WP_Error( 'rest_forbidden', __( 'Only an administrator may keep the team libraries.', 'dx-ui' ), array( 'status' => rest_authorization_required_code() ) );
+	}
+
+	/**
+	 * Making, adding to, building and removing a library: an administrator who may write unfiltered HTML, as for every route that writes
+	 * what an upload says (Converter_Controller::publish_permissions()). A site administrator of a network may not.
+	 *
+	 * @return bool|\WP_Error
+	 */
+	public function write_permissions() {
+		$read = $this->permissions();
+
+		return $read === true ? ( new Converter_Controller() )->publish_permissions() : $read;
 	}
 
 	public function index(): \WP_REST_Response {

@@ -10,12 +10,37 @@ import './speed.css';
  * page (Theme_Trim prints only the part the page can use). Both leave the page looking the same.
  */
 const kb = ( bytes ) => Math.max( 1, Math.round( bytes / 1024 ) );
+const files = ( n, bytes ) => sprintf(
+	/* translators: 1: number of files, 2: size in KB. */
+	_n( '%1$d file, %2$d KB', '%1$d files, %2$d KB', n, 'dx-ui' ),
+	n,
+	kb( bytes )
+);
+
+/*
+ * A design's font files, and of them those its Home's characters ask for: Google declares a family once per subset
+ * (cyrillic, greek, latin…), and a browser downloads only the subsets of the characters a page shows.
+ */
+const fontFiles = ( fonts ) => {
+	const page = fonts.page || { files: fonts.files, bytes: fonts.bytes };
+	if ( page.files === fonts.files ) {
+		return files( fonts.files, fonts.bytes );
+	}
+	return sprintf(
+		/* translators: 1: files and size a visitor of the design's Home downloads at most ("3 files, 106 KB"), 2: all its files on this site ("19 files, 553 KB"). */
+		__( '%1$s for the characters its Home shows, of %2$s on this site', 'dx-ui' ),
+		files( page.files, page.bytes ),
+		files( fonts.files, fonts.bytes )
+	);
+};
 
 export default function Speed( { design: fixed = 0 } ) {
 	const [ data, setData ] = useState( null );
 	const [ error, setError ] = useState( '' );
 	const [ busy, setBusy ] = useState( '' );
 	const [ note, setNote ] = useState( '' );
+	// What an action could not do: said beside its buttons, and the panel stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 
 	useEffect( () => {
 		apiFetch( { path: '/dx-ui/v1/speed' } )
@@ -36,6 +61,7 @@ export default function Speed( { design: fixed = 0 } ) {
 	function run( action, design = 0 ) {
 		setBusy( action + design );
 		setNote( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/speed', method: 'POST', data: { action, design } } )
 			.then( ( report ) => {
 				setData( report );
@@ -47,7 +73,7 @@ export default function Speed( { design: fixed = 0 } ) {
 					);
 				}
 			} )
-			.catch( ( e ) => setError( e.message || __( 'Could not change the page speed.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'Could not change the page speed.', 'dx-ui' ) ) )
 			.finally( () => setBusy( '' ) );
 	}
 
@@ -66,11 +92,13 @@ export default function Speed( { design: fixed = 0 } ) {
 					<p className="dxui-section-kicker">{ __( 'Your pages', 'dx-ui' ) }</p>
 					<h3 id="dxui-speed-title">{ __( 'Page speed', 'dx-ui' ) }</h3>
 					<p className="dxui-muted">
-						{ sprintf(
-							/* translators: %s: theme name. */
-							__( 'A phone waits for the fonts and for the whole of the %s stylesheet before it paints. Both are cut down without changing how the pages look.', 'dx-ui' ),
-							data.theme
-						) }
+						{ data.trim.reaches
+							? sprintf(
+								/* translators: %s: theme name. */
+								__( 'A phone waits for the fonts and for the whole of the %s stylesheet before it paints. Both are cut down without changing how the pages look.', 'dx-ui' ),
+								data.theme
+							)
+							: __( 'A phone waits for the fonts before it paints. They come sooner from this site, and the pages look the same.', 'dx-ui' ) }
 					</p>
 				</div>
 			</div>
@@ -89,12 +117,7 @@ export default function Speed( { design: fixed = 0 } ) {
 									d.fonts.theme.body
 								) }
 								{ ! d.fonts.follows && ( d.fonts.families.length ? d.fonts.families.join( ', ' ) : '' ) }
-								{ d.fonts.files > 0 && ' · ' + sprintf(
-									/* translators: 1: number of files, 2: size in KB. */
-									_n( '%1$d file, %2$d KB', '%1$d files, %2$d KB', d.fonts.files, 'dx-ui' ),
-									d.fonts.files,
-									kb( d.fonts.bytes )
-								) }
+								{ d.fonts.files > 0 && ' · ' + fontFiles( d.fonts ) }
 							</span>
 						</div>
 						<span className={ 'dxui-speed__state dxui-speed__state--' + d.fonts.state }>{ label[ d.fonts.state ] }</span>
@@ -122,16 +145,20 @@ export default function Speed( { design: fixed = 0 } ) {
 				) ) }
 			</ul>
 			{ note && <Notice status="success" isDismissible={ false }>{ note }</Notice> }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 
 			<h4>{ __( 'Theme stylesheet', 'dx-ui' ) }</h4>
-			<ToggleControl
+			{ ! data.trim.reaches && (
+				<p className="dxui-muted">{ __( 'Nothing to cut down: no page that shows a design is drawn by the theme. DX UI’s templates draw them, and they leave the theme’s stylesheet out.', 'dx-ui' ) }</p>
+			) }
+			{ data.trim.reaches && <ToggleControl
 				label={ __( 'Print only the part of the theme’s stylesheet each page uses', 'dx-ui' ) }
 				help={ __( 'Applies to visitors who are not logged in, on pages that show a design. Anything the page needs — hover, open menus, classes a script adds — stays.', 'dx-ui' ) }
 				checked={ data.trim.enabled }
 				onChange={ ( on ) => run( on ? 'trim-on' : 'trim-off' ) }
 				disabled={ !! busy }
-			/>
-			{ data.trim.enabled && data.trim.pages.length > 0 && (
+			/> }
+			{ data.trim.reaches && data.trim.enabled && data.trim.pages.length > 0 && (
 				<ul className="dxui-speed__list dxui-speed__list--sizes">
 					{ data.trim.pages.map( ( p ) => (
 						<li key={ p.id }>
@@ -146,8 +173,8 @@ export default function Speed( { design: fixed = 0 } ) {
 					) ) }
 				</ul>
 			) }
-			{ data.trim.enabled && ! data.trim.pages.length && (
-				<p className="dxui-muted">{ __( 'Nothing to show yet: the sizes appear after the first visit to a page.', 'dx-ui' ) }</p>
+			{ data.trim.reaches && data.trim.enabled && ! data.trim.pages.length && (
+				<p className="dxui-muted">{ __( 'Nothing to show yet: a page is listed after someone who is not logged in opens it, when the theme prints a large stylesheet in it.', 'dx-ui' ) }</p>
 			) }
 		</section>
 	);

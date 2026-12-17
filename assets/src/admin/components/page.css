@@ -56,3 +56,8 @@
 	gap: 8px;
 	padding-top: 2px;
 }
+
+/* The title takes the focus when another screen opens (Page); it is not a control, so it shows no ring. */
+#dx-ui-app .dxui-page__head h1.wp-heading-inline:focus {
+	outline: none;
+}
