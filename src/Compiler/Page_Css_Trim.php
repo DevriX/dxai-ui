@@ -539,15 +539,13 @@ final class Page_Css_Trim {
 			$ok    = true;
 			// Attribute names are required; their values are not names (`[href$=".pdf"]` needs no class `pdf`).
 			if ( str_contains( $plain, '[' ) ) {
-				if ( preg_match_all( '/\[\s*([a-zA-Z_:][-\w:.]*)/', $plain, $m ) ) {
-					foreach ( $m[1] as $name ) {
-						if ( ! isset( $tokens['attr'][ strtolower( (string) $name ) ] ) ) {
-							$ok = false;
-							break;
-						}
+				[ $plain, $names ] = self::without_attributes( $plain );
+				foreach ( $names as $name ) {
+					if ( ! isset( $tokens['attr'][ strtolower( $name ) ] ) ) {
+						$ok = false;
+						break;
 					}
 				}
-				$plain = (string) preg_replace( '/\[(?:[^\]"\']|"[^"]*"|\'[^\']*\')*\]/', '', $plain );
 			}
 			// Pseudo-classes and pseudo-elements say when or what part, not which element; an escaped colon is part of a
 			// class name (`.md\:flex`).
@@ -575,6 +573,49 @@ final class Page_Css_Trim {
 		}
 
 		return false;
+	}
+
+	/**
+	 * The selector without its attribute selectors, and the attribute names they require.
+	 *
+	 * Read a character at a time: an escaped bracket is part of a class name, as Tailwind writes an arbitrary value or a
+	 * variant (`.top-\[50\%\]`, `.data-\[state\=open\]\:flex`, `.\[\&\>span\]\:hidden`), so it neither opens an attribute
+	 * selector nor is taken out of the name. A quoted value may hold a bracket.
+	 *
+	 * @return array{0: string, 1: list<string>}
+	 */
+	private static function without_attributes( string $selector ): array {
+		$out   = '';
+		$names = array();
+		$len   = strlen( $selector );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $selector[ $i ];
+			if ( $c === '\\' ) {
+				$out .= substr( $selector, $i, 2 );
+				++$i;
+				continue;
+			}
+			if ( $c !== '[' ) {
+				$out .= $c;
+				continue;
+			}
+			$j = $i + 1;
+			while ( $j < $len && $selector[ $j ] !== ']' ) {
+				if ( $selector[ $j ] === '\\' ) {
+					++$j;
+				} elseif ( $selector[ $j ] === '"' || $selector[ $j ] === "'" ) {
+					$close = strpos( $selector, $selector[ $j ], $j + 1 );
+					$j     = $close === false ? $len : $close;
+				}
+				++$j;
+			}
+			if ( preg_match( '/^\s*(?:[\w*-]*\|)?([a-zA-Z_:][-\w:.]*)/', substr( $selector, $i + 1, $j - $i - 1 ), $m ) === 1 ) {
+				$names[] = $m[1];
+			}
+			$i = $j;
+		}
+
+		return array( $out, $names );
 	}
 
 	/**
@@ -630,7 +671,10 @@ final class Page_Css_Trim {
 				$depth = 0;
 				$from  = $i + strlen( $m[0] );
 				for ( $j = $from - 1; $j < $len; $j++ ) {
-					if ( $selector[ $j ] === '(' ) {
+					// An escaped parenthesis is part of a class name (`.h-\[var\(--x\)\]`), not of the group.
+					if ( $selector[ $j ] === '\\' ) {
+						++$j;
+					} elseif ( $selector[ $j ] === '(' ) {
 						++$depth;
 					} elseif ( $selector[ $j ] === ')' ) {
 						--$depth;
