@@ -204,7 +204,8 @@ final class Blank_Template {
 		 * are inert until something uses them: a variable does nothing unless
 		 * read, and a preset class matches nothing until a block carries it. So
 		 * this is pixel-neutral for every page that exists today, and it is the
-		 * channel every token-driven block will use.
+		 * channel every token-driven block will use. The page as it is served
+		 * keeps only the preset classes it uses (Preset_Trim, WordPress 6.9+).
 		 */
 		$tokens = wp_get_global_stylesheet( array( 'variables', 'presets' ) );
 		if ( $tokens !== '' ) {

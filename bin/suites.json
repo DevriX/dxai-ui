@@ -28,6 +28,7 @@
 		{ "file": "verify-base-theme.php", "group": "ci" },
 		{ "file": "verify-bootstrap.php", "group": "ci" },
 		{ "file": "verify-canvas-theme-sheets.php", "group": "ci" },
+		{ "file": "verify-preset-trim.php", "group": "ci" },
 		{ "file": "verify-chrome-choice.php", "group": "ci" },
 		{ "file": "verify-chrome-rules.php", "group": "ci" },
 		{ "file": "verify-claude-engine.php", "group": "ci" },

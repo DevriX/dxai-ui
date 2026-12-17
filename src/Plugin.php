@@ -69,6 +69,8 @@ final class Plugin {
 		// …and the same sections in the editor's inserter, made for the site they are inserted on.
 		( new \DX_UI\Pages\Library_Patterns() )->register();
 		( new Blank_Template() )->register();
+		// …and on its pages only the preset classes a page uses (WordPress 6.9+).
+		( new \DX_UI\Theme\Preset_Trim() )->register();
 		// The imported design's tokens as editable global-styles presets.
 		( new Design_Theme_Json() )->register();
 		// A design's tokens as a theme.json style variation, the site's when a person applies it (docs/PLAN-ARCHITECTURE.md, phase 2).
