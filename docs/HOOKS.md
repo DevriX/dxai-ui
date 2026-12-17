@@ -254,7 +254,7 @@ page package's import (Transfer\Page_Import::step_budget()). Filterable: `dx_ui_
 Whether the plugin's small stylesheets are written into the page (WordPress decides which, by size).
 @param bool $on Default true.
 
-- `src/Media/Inline_Styles.php:39` — value and arguments: `true`
+- `src/Media/Inline_Styles.php:135` — value and arguments: `true`
 
 ### dx_ui_install_chrome
 

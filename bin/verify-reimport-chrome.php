@@ -8,7 +8,8 @@
  * The same Claude Design archive is imported twice through the importer itself (Zip_Router, Source_Compiler, Structure_Repository
  * ::save() with chrome `install`): first with a header logo that has its picture, then with one that has none. The audit and the
  * coverage report the second import stores are read back: the audit reports the logo with no picture (it read the parts this import
- * saved, which Menus and Widgets get only after the checks), and a visitor gets that logo with no picture, so the audit is right.
+ * saved, which Menus and Widgets get only after the checks), and a visitor gets that logo with no picture, so the audit is right —
+ * on a site with no logo: one that has a logo draws it in the header in place of the design's, and a visitor gets that.
  * bin/verify-audit-chrome.php checks the same with Page_Chrome::with_parts() called directly; this goes through the import.
  *
  * Imports into the site and removes what it made (bin/verify-cleanup.php), and puts back the site's header, footer, widgets and
@@ -154,13 +155,21 @@ $row = array_values(
 )[0] ?? array();
 $expect( 'the coverage report it stored counts the header\'s and footer\'s pictures', (int) ( $row['page'] ?? 0 ) >= 2, $row );
 
-// What a visitor gets: the logo with no picture, as the audit says. Over HTTP, as the page is served; skipped where the site cannot
-// be reached from here.
+// What a visitor gets, over HTTP, as the page is served; skipped where the site cannot be reached from here. Read in the page's
+// elements only: a style sheet or a script may name an <img> (a comment of blank-canvas.css did, and this check passed on it). The
+// header draws the site's logo in place of the design's when the site has one (Header_Menus::logo()), and the first import gave the
+// site its logo when it had none; the design's logo, with no picture, only when the site has no logo.
 $response = wp_remote_get( (string) get_permalink( $page ), array( 'timeout' => 30 ) );
 if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
 	echo "  skip  the page could not be fetched from here\n";
 } else {
-	$expect( 'a visitor gets that logo with no picture: the audit is right', (bool) preg_match( '/<img(?![^>]*\bsrc=)[^>]*>/', (string) wp_remote_retrieve_body( $response ) ) );
+	$served    = (string) preg_replace( '#<(style|script)\b[^>]*>.*?</\1>#is', '', (string) wp_remote_retrieve_body( $response ) );
+	$site_logo = DX_UI\Chrome\Header_Menus::logo();
+	if ( $site_logo !== array() ) {
+		$expect( 'the site has a logo: a visitor gets it in the header, in place of the design\'s with no picture', str_contains( $served, 'src="' . esc_url( (string) $site_logo['url'] ) . '"' ) && ! preg_match( '/<img(?![^>]*\bsrc=)[^>]*>/', $served ), (string) $site_logo['url'] );
+	} else {
+		$expect( 'a visitor gets that logo with no picture: the audit is right', (bool) preg_match( '/<img(?![^>]*\bsrc=)[^>]*>/', $served ) );
+	}
 }
 
 echo "\n$pass passed, $fail failed\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI report.

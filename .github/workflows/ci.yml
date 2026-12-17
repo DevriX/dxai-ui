@@ -78,6 +78,10 @@ jobs:
       - name: The page runtime counts a number as the design wrote it
         run: DXUI_PHP="$(command -v php)" node bin/verify-countup-runtime.cjs
 
+      # The plugin's style sheets go into a page without their comments and spaces, and mean to a browser what their files mean.
+      - name: The plugin's sheets made compact read as their files do
+        run: DXUI_PHP="$(command -v php)" node bin/verify-css-minify.cjs
+
       # The end of an import says when its checks found a problem, and lists them open above its buttons (no browser, no site).
       - name: The import result shows what the import checks found
         run: node bin/verify-import-summary.mjs
