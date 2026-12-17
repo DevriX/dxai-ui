@@ -91,6 +91,11 @@ jobs:
       - name: The admin screens work from the keyboard and name what they show
         run: node bin/verify-admin-a11y.mjs
 
+      # The words the admin shows: no "(s)" where _n() chooses, no developer tool named to a person, labels and sizes in their
+      # language, a design's source and build time in words (no browser, no site).
+      - name: The admin's words are a person's, in their language
+        run: node bin/verify-admin-wording.mjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

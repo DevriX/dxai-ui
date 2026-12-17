@@ -2,6 +2,7 @@ import { useEffect, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import { Button, Notice, SelectControl, Spinner } from '@wordpress/components';
+import { dateOf } from '../router';
 import './design-report.css';
 
 /*
@@ -17,6 +18,18 @@ const PLACED = {
 	menus: __( 'Appearance › Menus', 'dx-ui' ),
 	widgets: __( 'Appearance › Widgets', 'dx-ui' ),
 	none: __( 'none', 'dx-ui' ),
+};
+
+/** What the design was imported from (Source_Document's kind, as Document_Builder keeps it), in words. */
+const SOURCES = {
+	'dc-zip': __( 'Claude Design export', 'dx-ui' ),
+	'generated-zip': __( 'Design archive (HTML or a built app)', 'dx-ui' ),
+	'lovable-zip': __( 'Lovable export', 'dx-ui' ),
+	'lovable-code': __( 'Lovable code, pasted', 'dx-ui' ),
+	'lovable-api': __( 'Lovable project', 'dx-ui' ),
+	'figma-zip': __( 'Figma export', 'dx-ui' ),
+	'figma-api': __( 'Figma file', 'dx-ui' ),
+	unknown: __( 'Not recorded (an import made before it was)', 'dx-ui' ),
 };
 
 const KINDS = {
@@ -261,7 +274,7 @@ export default function DesignReport( { design: fixed = 0 } ) {
 			{ doc && s && (
 				<>
 					<ul className="dxui-report__facts">
-						<li><strong>{ __( 'Source', 'dx-ui' ) }</strong><span>{ doc.source.kind }{ doc.source.name ? ' · ' + doc.source.name : '' }</span></li>
+						<li><strong>{ __( 'Source', 'dx-ui' ) }</strong><span>{ SOURCES[ doc.source.kind ] || doc.source.kind }{ doc.source.name ? ' · ' + doc.source.name : '' }</span></li>
 						<li><strong>{ __( 'Pages', 'dx-ui' ) }</strong><span>{ sprintf( /* translators: 1: pages, 2: sections. */ __( '%1$d, with %2$d sections', 'dx-ui' ), s.pages, s.sections ) }</span></li>
 						<li><strong>{ __( 'Header', 'dx-ui' ) }</strong><span>{ PLACED[ s.header ] || s.header }{ s.nav_items ? ' · ' + sprintf( /* translators: %d: menu items. */ _n( '%d menu item', '%d menu items', s.nav_items, 'dx-ui' ), s.nav_items ) : '' }</span></li>
 						<li><strong>{ __( 'Footer', 'dx-ui' ) }</strong><span>{ PLACED[ s.footer ] || s.footer }</span></li>
@@ -351,7 +364,7 @@ export default function DesignReport( { design: fixed = 0 } ) {
 								</ul>
 							) }
 							<p className="dxui-muted">
-								{ sprintf( /* translators: 1: plugin version, 2: time. */ __( 'Built by %1$s at %2$s.', 'dx-ui' ), doc.built.plugin, doc.built.at ) }
+								{ sprintf( /* translators: 1: the plugin's version, 2: the date and time. */ __( 'Built by DX UI %1$s on %2$s.', 'dx-ui' ), doc.built.plugin, dateOf( doc.built.at, true ) ) }
 								{ ' ' }
 								<Button variant="link" onClick={ rebuild } isBusy={ busy } disabled={ busy }>{ __( 'Build it again', 'dx-ui' ) }</Button>
 							</p>

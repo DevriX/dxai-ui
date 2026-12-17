@@ -290,11 +290,14 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 						<span>{ _n( 'section read in the design', 'sections read in the design', saved.document.sections, 'dx-ui' ) }</span>
 						<em>
 							{ sprintf(
-								/* translators: 1: number of pages, 2: number of navigation items, 3: number of behaviours the page does not carry. */
-								__( '%1$d page(s), %2$d menu items, %3$d behaviour(s) not carried · Designs › the design › Overview', 'dx-ui' ),
-								saved.document.pages,
-								saved.document.nav_items,
-								saved.document.behaviours_left
+								/* translators: 1: "3 pages", 2: "8 menu items", 3: "2 behaviours not carried", each with its number. */
+								__( '%1$s, %2$s, %3$s · Designs › the design › Overview', 'dx-ui' ),
+								/* translators: %d: number of pages. */
+								sprintf( _n( '%d page', '%d pages', saved.document.pages, 'dx-ui' ), saved.document.pages ),
+								/* translators: %d: number of menu items. */
+								sprintf( _n( '%d menu item', '%d menu items', saved.document.nav_items, 'dx-ui' ), saved.document.nav_items ),
+								/* translators: %d: number of behaviours of the design the page does not carry. */
+								sprintf( _n( '%d behaviour not carried', '%d behaviours not carried', saved.document.behaviours_left, 'dx-ui' ), saved.document.behaviours_left )
 							) }
 						</em>
 					</li>

@@ -59,7 +59,7 @@ const libraryWhy = ( lib ) => {
 		case 'theme':
 			return sprintf(
 				/* translators: %s: the name of the active theme. */
-				__( 'This site runs %s. The team\'s own sections are made of the American Restoration theme\'s blocks and styles, so they are used only on that theme: install and activate it to use them. Nothing is lost meanwhile; the pages are made from the Home\'s sections as before.', 'dx-ui' ),
+				__( 'This site runs %s. The team\'s own sections are made of the blocks and styles of the team\'s DX theme, so they are used only on that theme or one built on it: install and activate it to use them. Nothing is lost meanwhile; the pages are made from the Home\'s sections as before.', 'dx-ui' ),
 				lib.theme
 			);
 		case 'industry':
@@ -890,7 +890,7 @@ export default function TeamPages( { design: fixed = 0 } ) {
 								) ) }
 							</ul>
 							<p className="dxui-muted">
-								{ __( 'Colours, fonts, spacing, how the sections look next to the Home\'s, mobile and speed need a browser to be measured, so they are not shown here: the sections are the Home\'s own, and the plugin\'s quality tool (bin/team-quality.cjs) measures them on a copy of the site.', 'dx-ui' ) }
+								{ __( 'Colours, fonts, spacing, how the sections look next to the Home\'s, mobile and speed need a browser to be measured, so they are not shown here: the sections are the Home\'s own. Open the pages on the site, on a computer and on a phone, to see them.', 'dx-ui' ) }
 							</p>
 						</div>
 					) }

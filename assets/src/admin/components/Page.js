@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef } from '@wordpress/element';
+import { __ } from '@wordpress/i18n';
 import { takeRouteFocus } from '../router';
 import './page.css';
 
@@ -20,7 +21,7 @@ export default function Page( { title, crumbs = [], meta = null, actions = null,
 	return (
 		<div className={ 'dxui-page' + ( className ? ' ' + className : '' ) }>
 			{ crumbs.length > 0 && (
-				<nav className="dxui-page__crumbs" aria-label="Breadcrumb">
+				<nav className="dxui-page__crumbs" aria-label={ __( 'Breadcrumb', 'dx-ui' ) }>
 					{ crumbs.map( ( c, i ) => (
 						<Fragment key={ i }>
 							{ i > 0 && <span className="dxui-page__crumb-sep" aria-hidden="true">›</span> }

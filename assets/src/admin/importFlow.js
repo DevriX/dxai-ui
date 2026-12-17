@@ -189,15 +189,20 @@ export function formatDuration( ms ) {
 	return Math.floor( m / 60 ) + ':' + String( m % 60 ).padStart( 2, '0' ) + ':' + s;
 }
 
+/** A size in bytes as the person reads it: their language's unit and their locale's digits. */
 export function formatBytes( bytes ) {
 	const n = Number( bytes ) || 0;
+	const num = ( v, digits ) => v.toLocaleString( undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits } );
 	if ( n >= 1048576 ) {
-		return ( n / 1048576 ).toFixed( n >= 10485760 ? 0 : 1 ) + ' MB';
+		/* translators: %s: a size in megabytes. */
+		return sprintf( __( '%s MB', 'dx-ui' ), num( n / 1048576, n >= 10485760 ? 0 : 1 ) );
 	}
 	if ( n >= 1024 ) {
-		return Math.round( n / 1024 ) + ' KB';
+		/* translators: %s: a size in kilobytes. */
+		return sprintf( __( '%s KB', 'dx-ui' ), num( Math.round( n / 1024 ), 0 ) );
 	}
-	return n + ' B';
+	/* translators: %s: a size in bytes. */
+	return sprintf( __( '%s B', 'dx-ui' ), num( n, 0 ) );
 }
 
 /* ------------------------------------------------------------------ */

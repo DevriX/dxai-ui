@@ -146,7 +146,7 @@ final class Import_Audit {
 			'checked'    => $checked,
 			'findings'   => $explained,
 			'notices'    => array_values( $notices ),
-			'note'       => __( 'Geometry, editor block validity and page behaviour are not covered here — run bin/verify-import.cjs for those.', 'dx-ui' ),
+			'note'       => __( 'Geometry, editor block validity and page behaviour are not covered here: open the page on the site and in the editor to see those.', 'dx-ui' ),
 			'checked_at' => gmdate( 'c' ),
 		);
 	}
@@ -363,10 +363,12 @@ final class Import_Audit {
 			array(
 				'check'  => 'controls',
 				'detail' => sprintf(
-					/* translators: 1: trigger count, 2: target count. */
-					__( '%1$d clickable control(s) but only %2$d element(s) the runtime can change, so some controls will do nothing.', 'dx-ui' ),
-					$triggers,
-					$targets
+					/* translators: 1: "5 clickable controls", with its number, 2: "2 elements", with its number. */
+					__( '%1$s but only %2$s the runtime can change, so some controls will do nothing.', 'dx-ui' ),
+					/* translators: %d: number of clickable controls. */
+					sprintf( _n( '%d clickable control', '%d clickable controls', $triggers, 'dx-ui' ), $triggers ),
+					/* translators: %d: number of elements the page's runtime can change. */
+					sprintf( _n( '%d element', '%d elements', $targets, 'dx-ui' ), $targets )
 				),
 			),
 		);
@@ -470,7 +472,7 @@ final class Import_Audit {
 				'check'  => 'not-empty',
 				'detail' => sprintf(
 					/* translators: %d: number of blocks found. */
-					__( 'The page holds %d block(s) — the conversion produced nothing to show.', 'dx-ui' ),
+					_n( 'The page holds %d block — the conversion produced nothing to show.', 'The page holds %d blocks — the conversion produced nothing to show.', count( $blocks ), 'dx-ui' ),
 					count( $blocks )
 				),
 			),
@@ -506,7 +508,7 @@ final class Import_Audit {
 				'check'  => 'blocks-registered',
 				'detail' => sprintf(
 					/* translators: %s: comma-separated block names. */
-					__( 'Unregistered block(s): %s. They render as nothing and cannot be edited.', 'dx-ui' ),
+					_n( 'Unregistered block: %s. It renders as nothing and cannot be edited.', 'Unregistered blocks: %s. They render as nothing and cannot be edited.', count( $unknown ), 'dx-ui' ),
 					implode( ', ', array_keys( $unknown ) )
 				),
 			);
@@ -516,7 +518,7 @@ final class Import_Audit {
 				'check'  => 'blocks-parse',
 				'detail' => sprintf(
 					/* translators: %d: number of fragments. */
-					__( '%d markup fragment(s) sit outside any block — the serialized output is malformed.', 'dx-ui' ),
+					_n( '%d markup fragment sits outside any block — the serialized output is malformed.', '%d markup fragments sit outside any block — the serialized output is malformed.', $orphans, 'dx-ui' ),
 					$orphans
 				),
 			);
@@ -548,7 +550,7 @@ final class Import_Audit {
 				'check'  => 'template-parts',
 				'detail' => sprintf(
 					/* translators: %s: comma-separated template part slugs. */
-					__( 'The page references template part(s) that do not exist: %s.', 'dx-ui' ),
+					_n( 'The page references a template part that does not exist: %s.', 'The page references template parts that do not exist: %s.', count( $missing ), 'dx-ui' ),
 					implode( ', ', $missing )
 				),
 				// The header or the footer when that is the only place the missing parts are named, else the page.
@@ -588,7 +590,7 @@ final class Import_Audit {
 				'check'  => 'image-sources',
 				'detail' => sprintf(
 					/* translators: %d: number of images. */
-					__( '%d image(s) have no source — an asset import did not resolve.', 'dx-ui' ),
+					_n( '%d image has no source — an asset import did not resolve.', '%d images have no source — an asset import did not resolve.', $empty, 'dx-ui' ),
 					$empty
 				),
 				// The first of them as it is written, so it can be found: its alt text and classes say which one it is.

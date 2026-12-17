@@ -461,7 +461,7 @@ What the library is for in a run of the pages made from a Home (LIBRARY).
 The template to use, by slug ('generic' for the generic library); '' for the active theme's own.
 @param string $slug
 
-- `src/Pages/Template.php:116` — value and arguments: `''`
+- `src/Pages/Template.php:126` — value and arguments: `''`
 
 ### dx_ui_template_fonts_choice
 
