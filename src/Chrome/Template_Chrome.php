@@ -147,7 +147,8 @@ final class Template_Chrome {
 	public static function main_open( string $content ): string {
 		$has = str_contains( $content, 'id="main"' ) || str_contains( $content, '"anchor":"main"' );
 
-		return $has ? '<main>' : '<main id="main">';
+		// dxui-main: the design's rules for its root's children reach the content through it (Css_Scoper::CONTENT).
+		return $has ? '<main class="dxui-main">' : '<main id="main" class="dxui-main">';
 	}
 
 	/**

@@ -82,6 +82,10 @@ jobs:
       - name: The plugin's sheets made compact read as their files do
         run: DXUI_PHP="$(command -v php)" node bin/verify-css-minify.cjs
 
+      # A design's rules for its root's children reach its sections in the template's <main> and in the editor, as in the design.
+      - name: A design's rules for its root's children reach the page's sections
+        run: DXUI_PHP="$(command -v php)" node bin/verify-root-children.cjs
+
       # The end of an import says when its checks found a problem, and lists them open above its buttons (no browser, no site).
       - name: The import result shows what the import checks found
         run: node bin/verify-import-summary.mjs

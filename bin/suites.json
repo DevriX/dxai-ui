@@ -146,6 +146,7 @@
 		{ "file": "verify-dc-measure.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-countup-runtime.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-css-minify.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
+		{ "file": "verify-root-children.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-reveal.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-video-facade-view.cjs", "group": "browser", "needs": "a browser and a test site" },
 		{ "file": "verify-windowed-list.cjs", "group": "browser", "needs": "a browser and a test site" }

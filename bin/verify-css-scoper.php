@@ -80,5 +80,29 @@ $sheet = $purger->compile( '<div class="' . esc_attr( implode( ' ', array_keys( 
 $lost  = array_keys( array_filter( $kept, static fn( string $body ): bool => ! str_contains( $sheet, $body ) ) );
 $expect( 'a value with a ; or } inside quotes or brackets keeps its rule: a URL, a data: picture, content, repeat(), calc(), a shadow', $lost === array(), implode( ', ', $lost ) );
 
+// The design's root class is on the scope element, but the templates draw the content in a <main> inside it (Template_Chrome::main_open())
+// and the editor in its root container: a rule for the root's children is written for theirs too, at the weight the design gave it, and
+// not where the child is picked by its place (bin/verify-root-children.cjs checks it in a browser).
+echo "\nA rule for the root's children reaches them in the page's <main>\n";
+Css_Scoper::set_root_classes( 'rv-root' );
+$inner = '.dx-ui.dx-ui--7.rv-root > ' . Css_Scoper::CONTENT . ' > ';
+$roots = array(
+	'a child of the root: the scope\'s and the content\'s'  => array( '.rv-root > section { position: relative; }', '.dx-ui.dx-ui--7.rv-root > section, ' . $inner . 'section { position: relative; }' ),
+	'written without spaces'                                => array( '.rv-root>section { margin: 0; }', '.dx-ui.dx-ui--7.rv-root>section, ' . $inner . 'section { margin: 0; }' ),
+	'the next sections'                                     => array( '.rv-root > section + section { margin-top: 0; }', '.dx-ui.dx-ui--7.rv-root > section + section, ' . $inner . 'section + section { margin-top: 0; }' ),
+	'a state of the root'                                   => array( '.rv-root:hover > a { color: red; }', '.dx-ui.dx-ui--7.rv-root:hover > a, .dx-ui.dx-ui--7.rv-root:hover > ' . Css_Scoper::CONTENT . ' > a { color: red; }' ),
+	'a child picked by its place: the scope\'s only'         => array( '.rv-root > :first-child { margin: 0; }', '.dx-ui.dx-ui--7.rv-root > :first-child { margin: 0; }' ),
+	'…by nth-child, or not the last'                        => array( '.rv-root > section:nth-child(2), .rv-root > section:not(:last-child) { margin: 0; }', '.dx-ui.dx-ui--7.rv-root > section:nth-child(2), .dx-ui.dx-ui--7.rv-root > section:not(:last-child) { margin: 0; }' ),
+	'…or later in the run of siblings it picks'             => array( '.rv-root > section ~ section:last-child { margin: 0; }', '.dx-ui.dx-ui--7.rv-root > section ~ section:last-child { margin: 0; }' ),
+	'a place inside the child is the child\'s: both'         => array( '.rv-root > section li:first-child { margin: 0; }', '.dx-ui.dx-ui--7.rv-root > section li:first-child, ' . $inner . 'section li:first-child { margin: 0; }' ),
+	'a descendant: as before'                               => array( '.rv-root section { margin: 0; }', '.dx-ui.dx-ui--7.rv-root section { margin: 0; }' ),
+);
+foreach ( $roots as $what => list( $in, $want ) ) {
+	$got = $css( $in );
+	$expect( $what, $got === $want, $got );
+}
+$expect( 'the content element weighs nothing, and names the template\'s <main> and the editor\'s root container', str_starts_with( Css_Scoper::CONTENT, ':where(' ) && str_contains( Css_Scoper::CONTENT, 'main.dxui-main' ) && str_contains( Css_Scoper::CONTENT, '.is-root-container' ) && str_contains( DX_UI\Chrome\Template_Chrome::main_open( '<p>Body</p>' ), 'class="dxui-main"' ) );
+Css_Scoper::set_root_classes( '' );
+
 echo "\n$pass passed, $fail failed\n";
 exit( $fail > 0 ? 1 : 0 );

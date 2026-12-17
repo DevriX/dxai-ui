@@ -301,6 +301,44 @@ final class Css_Scoper {
 		return $out;
 	}
 
+	/**
+	 * The element between the design's root and the root's children where the page is drawn: the DX templates' <main>
+	 * (Template_Chrome::main_open()) and the block editor's root container. Zero specificity, so the rule weighs what the design wrote.
+	 */
+	public const CONTENT = ':where(main.dxui-main, .is-root-container)';
+
+	/**
+	 * A rule for the root's children, written for the children of the content element as well (what follows the root class, or '').
+	 *
+	 * The scope element carries the root class, but the templates draw the page's content in a <main> inside it, after the header, and the
+	 * editor in its root container: `.rv-root > section` (a design's sections made relative and blocks) reached the <main>
+	 * and no section, so a counter's absolute screen-reader copy widened a phone's page to 577 px and the hero's own `display:flex` won.
+	 * Not where the child is picked by its place (:first-child, :nth-of-type…): the header and the footer are outside the content
+	 * element, so its first child is not the root's. A design whose root holds a plain <main> has it unwrapped (Design_Html::is_plain_main()),
+	 * so a `.rv-root > section` written for sections outside that <main> reaches the ones inside it too.
+	 */
+	private static function through_content( string $rest ): string {
+		if ( preg_match( '/^([^\s>+~]*)\s*>\s*(\S.*)$/s', $rest, $m ) !== 1 || substr_count( $m[1], '(' ) !== substr_count( $m[1], ')' ) ) {
+			return '';
+		}
+		// The root's children this picks: the compounds joined by + and ~ before the first descendant or child combinator.
+		$chain = (string) preg_replace( '/\s*([+~])\s*/', '$1', $m[2] );
+		$depth = 0;
+		for ( $i = 0, $n = strlen( $chain ); $i < $n; $i++ ) {
+			$ch    = $chain[ $i ];
+			$depth += ( $ch === '(' || $ch === '[' ) ? 1 : ( ( $ch === ')' || $ch === ']' ) ? -1 : 0 );
+			if ( $depth === 0 && ( $ch === '>' || ctype_space( $ch ) ) ) {
+				$chain = substr( $chain, 0, $i );
+				break;
+			}
+		}
+		if ( preg_match( '/:(?:first|last|only|nth)-/i', $chain ) === 1 ) {
+			return '';
+		}
+
+		return $m[1] . ' > ' . self::CONTENT . ' > ' . $m[2];
+	}
+
 	private static function prefix_selector( string $scope, string $selector ): string {
 		$parts = array_map( 'trim', self::split_selectors( $selector ) );
 		$out   = array();
@@ -340,8 +378,13 @@ final class Css_Scoper {
 			$matched = false;
 			foreach ( self::$root_classes as $root ) {
 				if ( preg_match( '/^\.' . preg_quote( $root, '/' ) . '(?=$|[\s>+~:\[,#.])/', $part ) ) {
-					$out[]   = $scope . '.' . $root . (string) preg_replace( '/^\.' . preg_quote( $root, '/' ) . '/', '', $part );
+					$rest    = (string) preg_replace( '/^\.' . preg_quote( $root, '/' ) . '/', '', $part );
+					$out[]   = $scope . '.' . $root . $rest;
+					$inner   = self::through_content( $rest );
 					$matched = true;
+					if ( $inner !== '' ) {
+						$out[] = $scope . '.' . $root . $inner;
+					}
 					break;
 				}
 			}

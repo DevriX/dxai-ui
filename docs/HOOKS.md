@@ -60,7 +60,7 @@ Whether a callback of `the_content` runs on the header and the footer the DX tem
 @param callable $callback The callback.
 @param int      $priority Its priority.
 
-- `src/Chrome/Template_Chrome.php:381` — value and arguments: `$keep`, `$callback['function']`, `(int) $priority`
+- `src/Chrome/Template_Chrome.php:382` — value and arguments: `$keep`, `$callback['function']`, `(int) $priority`
 
 ### dx_ui_chrome_mode
 
