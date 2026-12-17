@@ -7641,12 +7641,13 @@ final class Jsx_Compiler {
 	 * `decimals` and `separator` are read as react-countup reads them and
 	 * written only when they say something, so a plain counter keeps the shape
 	 * dx-ui/countup holds. Without `decimals` the runtime keeps the digits the
-	 * number was written with.
+	 * number was written with. The class is the design's (countup_class()).
 	 *
 	 * @param array<string, mixed> $attrs
 	 */
 	private function builtin_countup( array $attrs ): string {
-		$raw = null;
+		$class = esc_attr( $this->countup_class( $attrs ) );
+		$raw   = null;
 		foreach ( array( 'value', 'end', 'to', 'target' ) as $key ) {
 			if ( isset( $attrs[ $key ] ) && is_numeric( $this->stringify_attr( $attrs[ $key ] ) ) ) {
 				$raw = $this->stringify_attr( $attrs[ $key ] );
@@ -7661,7 +7662,7 @@ final class Jsx_Compiler {
 			// would otherwise have counted to 0.
 			$shown = $this->stringify_attr( $attrs['value'] ?? ( $attrs['end'] ?? 0 ) );
 
-			return '<span class="rv-num">' . esc_html( $prefix . $shown . $suffix ) . '</span>';
+			return '<span class="' . $class . '">' . esc_html( $prefix . $shown . $suffix ) . '</span>';
 		}
 		$num      = (float) $raw;
 		$written  = preg_match( '/^-?\d*\.(\d+)$/', trim( $raw ), $m ) ? strlen( $m[1] ) : 0;
@@ -7680,9 +7681,112 @@ final class Jsx_Compiler {
 		}
 		$text = $prefix . $shown . $suffix;
 
-		return '<span class="rv-num" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '"' . $extra . '>'
+		return '<span class="' . $class . '" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '"' . $extra . '>'
 			. esc_html( $text )
 			. '<span class="sr-only">' . esc_html( $text ) . '</span></span>';
+	}
+
+	/**
+	 * The class a counter is drawn with: the one the design gave it.
+	 *
+	 * The builtin wrote `rv-num` whatever the design said, so a counter
+	 * styled `text-5xl font-bold text-primary`, on its own CountUp's element
+	 * or in react-countup's `className`, lost its size, weight and colour.
+	 * A design's own CountUp gives the class its returned element has, when
+	 * the source says it plainly (a literal, or the `className` it is
+	 * handed); react-countup gives its `className`. `rv-num` is left only
+	 * where neither says anything, as before.
+	 *
+	 * @param array<string, mixed> $attrs
+	 */
+	private function countup_class( array $attrs ): string {
+		$given = self::plain_class( $this->stringify_attr( $attrs['className'] ?? $attrs['class'] ?? '' ) );
+		if ( isset( $this->components['CountUp'] ) ) {
+			$given = $this->root_class( $this->extract_return_jsx( $this->components['CountUp'] ), $given );
+		}
+
+		return $given !== '' ? $given : 'rv-num';
+	}
+
+	/**
+	 * The class on the element a component returns, as its JSX states it,
+	 * or '' when it states none or one only a render could tell.
+	 *
+	 * The last `className` (or `class`) in the opening tag counts, as in
+	 * React, and a `{...spread}` after it passes on the `className` the
+	 * component was handed when there is one.
+	 *
+	 * @param string $jsx   The returned JSX, from its opening `<`.
+	 * @param string $given The `className` the component was handed.
+	 */
+	private function root_class( string $jsx, string $given ): string {
+		if ( 1 !== preg_match( '/^<[A-Za-z][\w.:-]*/', $jsx, $tag ) ) {
+			return '';
+		}
+		$len   = strlen( $jsx );
+		$i     = strlen( $tag[0] );
+		$class = '';
+		while ( $i < $len ) {
+			$c = $jsx[ $i ];
+			if ( $c === '>' || ( $c === '/' && ( $jsx[ $i + 1 ] ?? '' ) === '>' ) ) {
+				return $class;
+			}
+			if ( $c === '"' || $c === "'" ) {
+				$end = strpos( $jsx, $c, $i + 1 );
+				if ( false === $end ) {
+					return '';
+				}
+				$i = $end + 1;
+				continue;
+			}
+			if ( $c === '{' ) {
+				$end = Jsx_Scan::close( $jsx, $i );
+				if ( $end < 0 ) {
+					return '';
+				}
+				if ( $given !== '' && 1 === preg_match( '/^\{\s*\.\.\./', substr( $jsx, $i, 8 ) ) ) {
+					$class = $given;
+				}
+				$i = $end + 1;
+				continue;
+			}
+			if ( ctype_space( $jsx[ $i - 1 ] ) && 1 === preg_match( '/\G(?:className|class)\s*=\s*/', $jsx, $m, 0, $i ) ) {
+				$at = $i + strlen( $m[0] );
+				$q  = $jsx[ $at ] ?? '';
+				if ( $q === '"' || $q === "'" ) {
+					$end = strpos( $jsx, $q, $at + 1 );
+					if ( false === $end ) {
+						return '';
+					}
+					$class = self::plain_class( substr( $jsx, $at + 1, $end - $at - 1 ) );
+					$i     = $end + 1;
+					continue;
+				}
+				if ( $q !== '{' ) {
+					return '';
+				}
+				$end = Jsx_Scan::close( $jsx, $at );
+				if ( $end < 0 ) {
+					return '';
+				}
+				$expr  = trim( substr( $jsx, $at + 1, $end - $at - 1 ) );
+				$class = match ( true ) {
+					1 === preg_match( '/^(["\'`])([^"\'`$\\\\]*)\1$/', $expr, $lit ) => self::plain_class( $lit[2] ),
+					$expr === 'className' => $given,
+					default => '',
+				};
+				$i = $end + 1;
+				continue;
+			}
+			++$i;
+		}
+
+		return '';
+	}
+
+	/** A class list on one line, or '' for none. */
+	private static function plain_class( string $class ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', $class ) );
 	}
 
 	/**
