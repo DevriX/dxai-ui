@@ -464,7 +464,7 @@ final class Page_Css_Trim {
 	 *
 	 * @param array<array-key, true> $chars
 	 */
-	private static function face_needed( string $body, array $chars ): bool {
+	public static function face_needed( string $body, array $chars ): bool {
 		if ( isset( $chars[-1] ) || preg_match( '/unicode-range\\s*:\\s*([^;}]+)/i', $body, $m ) !== 1 ) {
 			return true;
 		}

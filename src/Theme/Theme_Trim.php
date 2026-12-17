@@ -70,15 +70,63 @@ final class Theme_Trim {
 			return false;
 		}
 		$id = (int) get_queried_object_id();
-		if ( $id < 1 || Design_Attach::source_for( $id ) < 1 || Theme_Compat::is_converted_page() ) {
+		if ( ! self::draws( $id ) ) {
 			return false;
 		}
 
 		return (bool) apply_filters( 'dx_ui_trim_theme_css', true, $id );
 	}
 
+	/**
+	 * Whether a post shows a design and the theme draws it, so its page carries the theme's stylesheet: not a page on a
+	 * canvas (the DX template, DX Blank, a design's page on the Default template), which prints none of it.
+	 */
+	public static function draws( int $id ): bool {
+		return $id > 0 && Design_Attach::source_for( $id ) > 0 && ! Blank_Template::is_canvas( $id );
+	}
+
+	/**
+	 * Whether a published post the trim can act on is there: one that shows a design and that the theme draws. Read for
+	 * the Speed tab, which has nothing to offer about the theme's stylesheet where every such page is on a canvas. Looks
+	 * at the newest 500 posts that hold a design's blocks or are a design's own.
+	 */
+	public static function reaches(): bool {
+		global $wpdb;
+		$types = array_values( array_diff( get_post_types( array( 'public' => true ) ), array( 'attachment' ) ) );
+		if ( $types === array() ) {
+			return false;
+		}
+		$in = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT p.ID FROM {$wpdb->posts} p
+				 WHERE p.post_type IN ( $in ) AND p.post_status = 'publish'
+				 AND ( p.post_content LIKE %s OR p.post_content LIKE %s OR p.post_content LIKE %s
+				       OR EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key = '_dx_ui_css_url' ) )
+				 ORDER BY p.ID DESC LIMIT 500",
+				array_merge( $types, array( '%' . $wpdb->esc_like( '<!-- wp:dx-ui/' ) . '%', '%' . $wpdb->esc_like( '"dxuiCss"' ) . '%', '%' . $wpdb->esc_like( 'dxs-' ) . '%' ) )
+			)
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+		foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+			if ( self::draws( (int) $id ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The page this request trims, read when it starts: the output callback runs as the request ends, when a template
+	 * that ran a query of its own and did not reset it has the queried object be another. 0 outside such a request.
+	 */
+	private static int $page = 0;
+
 	public static function start(): void {
 		if ( self::applies() ) {
+			self::$page = (int) get_queried_object_id();
 			ob_start( array( self::class, 'filter' ) );
 		}
 	}
@@ -405,7 +453,7 @@ final class Theme_Trim {
 	 * request (a token that differs each time), for which trimming again each time costs more than it saves.
 	 */
 	private static function churning( string $key ): bool {
-		$id    = (int) get_queried_object_id();
+		$id    = self::$page;
 		$label = 'dx_ui_trim_seen_' . $id;
 		$seen  = get_transient( $label );
 		$seen  = is_array( $seen ) ? $seen : array();
@@ -470,7 +518,11 @@ final class Theme_Trim {
 	 * @param array{rules:int,kept:int} $stats
 	 */
 	private static function remember( int $before, int $after, array $stats ): void {
-		$id   = (int) get_queried_object_id();
+		$id = self::$page;
+		// A trim that is not a visitor's page (the test calls the callback itself) is not the account of any page.
+		if ( $id < 1 ) {
+			return;
+		}
 		$all  = get_option( self::STATS, array() );
 		$all  = is_array( $all ) ? $all : array();
 		$all[ $id ] = array(

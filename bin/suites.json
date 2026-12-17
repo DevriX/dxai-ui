@@ -94,6 +94,7 @@
 		{ "file": "verify-slot-writer.php", "group": "ci" },
 		{ "file": "verify-section-variants.php", "group": "ci" },
 		{ "file": "verify-speed.php", "group": "ci" },
+		{ "file": "verify-speed-tab.php", "group": "ci" },
 		{ "file": "verify-structures.php", "group": "ci" },
 		{ "file": "verify-team-arrange.php", "group": "ci" },
 		{ "file": "verify-import-memory.php", "group": "ci" },

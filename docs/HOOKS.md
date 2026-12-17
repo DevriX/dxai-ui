@@ -560,7 +560,7 @@ PHP's own limit is lower and cannot be raised. Filterable
 
 `dx_ui_trim_min_bytes`: the smallest page, in bytes, whose unused theme CSS is trimmed (never under 16 KB).
 
-- `src/Theme/Theme_Trim.php:97` — value and arguments: `self::MIN_BYTES`
+- `src/Theme/Theme_Trim.php:145` — value and arguments: `self::MIN_BYTES`
 
 ### dx_ui_trim_presets
 
