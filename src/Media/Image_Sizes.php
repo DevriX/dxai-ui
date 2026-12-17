@@ -19,14 +19,32 @@ use DX_UI\Seo\Page_Meta;
  * without that class and without a srcset of its own, whose address is an attachment of this site (or one of its sizes), gets the
  * class while the block renders; WordPress does the rest when it filters the content, as for any Image block — and the width and
  * height it writes keep the room of a picture that loads lazily. `dx_ui_image_sizes` turns it off.
+ *
+ * Which attachment an address is, WordPress finds with a query that reads the record of every file in the media library
+ * (attachment_url_to_postid(), whose `meta_value` has no index), and remembers it nowhere. The page remembers it (IDS_META): a
+ * view reads the attachments its pictures were in two queries, checks that each is still that address's picture, and looks up
+ * only an address that is not, or that is new.
  */
 final class Image_Sizes {
+
+	/** Post meta: a page's picture addresses and the attachment each is (0: none), with what they were read for (key()). */
+	public const IDS_META = '_dx_ui_image_ids';
 
 	/** @var array<string, int> Address => attachment, for this request. */
 	private static array $ids = array();
 
+	/** @var int The page whose addresses $seen holds. */
+	private static int $page = 0;
+
+	/** @var array<string, int> The page's addresses that are in the uploads, and the attachment each is. */
+	private static array $seen = array();
+
+	/** @var bool Whether the page has an address it does not remember yet. */
+	private static bool $dirty = false;
+
 	public function register(): void {
 		add_filter( 'render_block', array( self::class, 'tag' ), 9, 2 );
+		add_filter( 'the_content', array( self::class, 'remember' ), PHP_INT_MAX );
 	}
 
 	/**
@@ -41,6 +59,7 @@ final class Image_Sizes {
 		if ( ! is_string( $html ) || stripos( $html, '<img' ) === false || ! is_array( $block ) || ! empty( $block['innerBlocks'] ) || ! self::applies() ) {
 			return $html;
 		}
+		self::recall( (int) get_queried_object_id() );
 		$tags = new \WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
 			if ( preg_match( '/(?:^|\s)wp-image-\d+(?:\s|$)/', (string) $tags->get_attribute( 'class' ) ) === 1 || $tags->get_attribute( 'srcset' ) !== null ) {
@@ -48,6 +67,7 @@ final class Image_Sizes {
 			}
 			$src = (string) $tags->get_attribute( 'src' );
 			$id  = self::attachment( $src );
+			self::note( $src, $id );
 			if ( $id < 1 ) {
 				continue;
 			}
@@ -250,10 +270,8 @@ final class Image_Sizes {
 		if ( isset( self::$ids[ $src ] ) ) {
 			return self::$ids[ $src ];
 		}
-		$uploads = wp_upload_dir( null, false );
-		$base    = (string) preg_replace( '#^https?:#i', '', (string) $uploads['baseurl'] );
-		$id      = 0;
-		if ( $base !== '' && str_starts_with( (string) preg_replace( '#^https?:#i', '', $src ), $base . '/' ) ) {
+		$id = 0;
+		if ( self::relative( $src ) !== '' ) {
 			$id = (int) attachment_url_to_postid( $src );
 			if ( $id < 1 ) {
 				$full = (string) preg_replace( '/-\d+x\d+(\.[a-z0-9]+)$/i', '$1', $src );
@@ -266,6 +284,94 @@ final class Image_Sizes {
 		self::$ids[ $src ] = $id;
 
 		return $id;
+	}
+
+	/** An address of the page's in the uploads, and the attachment it is: remembered on the page if it is not yet. */
+	private static function note( string $src, int $id ): void {
+		$src = (string) strtok( trim( $src ), '?#' );
+		if ( self::$page < 1 || $src === '' || self::relative( $src ) === '' || ( self::$seen[ $src ] ?? null ) === $id ) {
+			return;
+		}
+		self::$seen[ $src ] = $id;
+		self::$dirty        = true;
+	}
+
+	/** An address's path in the uploads (`2025/06/photo.webp`), or '' when it is not in this site's uploads. */
+	private static function relative( string $src ): string {
+		$uploads = wp_upload_dir( null, false );
+		$base    = (string) preg_replace( '#^https?:#i', '', (string) $uploads['baseurl'] );
+		$path    = (string) preg_replace( '#^https?:#i', '', $src );
+
+		return $base !== '' && str_starts_with( $path, $base . '/' ) ? substr( $path, strlen( $base ) + 1 ) : '';
+	}
+
+	/** What the page's remembered addresses were read for: the page as last saved, and this site's uploads. */
+	private static function key( int $page ): string {
+		$uploads = wp_upload_dir( null, false );
+
+		return md5( (string) get_post_field( 'post_modified_gmt', $page ) . '|' . (string) $uploads['baseurl'] );
+	}
+
+	/**
+	 * The page's remembered addresses, once a request: the attachments they were, read in two queries (the posts, their meta) and
+	 * each checked to be that address's picture still, as attachment_url_to_postid() finds it, the file itself or one of its
+	 * sizes. An attachment deleted, or another site's (a page brought over from one), is looked up again.
+	 */
+	private static function recall( int $page ): void {
+		if ( $page < 1 || $page === self::$page ) {
+			return;
+		}
+		self::$page  = $page;
+		self::$seen  = array();
+		self::$dirty = false;
+		$saved       = get_post_meta( $page, self::IDS_META, true );
+		if ( ! is_array( $saved ) || ( $saved['key'] ?? '' ) !== self::key( $page ) || ! is_array( $saved['ids'] ?? null ) ) {
+			return;
+		}
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $saved['ids'] ), static fn( int $id ): bool => $id > 0 ) ) );
+		if ( $ids !== array() ) {
+			_prime_post_caches( $ids, false, true );
+		}
+		foreach ( $saved['ids'] as $src => $id ) {
+			$src  = (string) $src;
+			$id   = (int) $id;
+			$path = self::relative( $src );
+			if ( $path === '' ) {
+				continue;
+			}
+			if ( $id > 0 ) {
+				$file = (string) get_post_meta( $id, '_wp_attached_file', true );
+				$full = (string) preg_replace( '/-\d+x\d+(\.[a-z0-9]+)$/i', '$1', $path );
+				if ( ! wp_attachment_is_image( $id ) || ( strcasecmp( $file, $path ) !== 0 && strcasecmp( $file, $full ) !== 0 ) ) {
+					continue;
+				}
+			}
+			self::$seen[ $src ] = $id;
+			self::$ids[ $src ]  = $id;
+		}
+	}
+
+	/**
+	 * Once the page's content is written, the addresses it looked up are remembered on it, with those it remembered.
+	 *
+	 * @param string|mixed $content
+	 * @return string|mixed
+	 */
+	public static function remember( $content ) {
+		if ( self::$dirty && self::$page > 0 && self::$page === (int) get_queried_object_id() ) {
+			ksort( self::$seen, SORT_STRING );
+			update_post_meta(
+				self::$page,
+				self::IDS_META,
+				array(
+					'key' => self::key( self::$page ),
+					'ids' => self::$seen,
+				)
+			);
+			self::$dirty = false;
+		}
+
+		return $content;
 	}
 
 	/** On the main content of a design's page, unless turned off. */
