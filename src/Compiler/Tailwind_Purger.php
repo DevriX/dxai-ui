@@ -152,6 +152,10 @@ final class Tailwind_Purger {
 		// therefore beats the utility layer on equal specificity.
 		$authored = $this->scope_custom_css( $scope, self::expand_apply( $parts['scoped'], $theme ) );
 
+		if ( $browser_css === '' ) {
+			$utilities = self::needed_keyframes( $utilities, $css . $markup, $motion . $authored );
+		}
+
 		if ( $this->preflight ) {
 			$css .= Tailwind\Preflight::css( $scope, $utilities . $motion . $authored );
 		}
@@ -227,6 +231,118 @@ final class Tailwind_Purger {
 			},
 			$css
 		);
+	}
+
+	/**
+	 * The engine's sheet without the @keyframes nothing uses.
+	 *
+	 * The engine writes Tailwind's default spin, ping, pulse and bounce into every sheet, and each @keyframes of the design's
+	 * own CSS a second time. Tailwind writes a default one only where something animates with it. Of two @keyframes of one
+	 * name a browser uses the last, and the design's CSS comes after the engine's: the engine's copy of one the design's CSS
+	 * holds at its top level is never used.
+	 *
+	 * A default one stays where its name is anywhere in the page but in a @keyframes (a rule, a variable, a style attribute,
+	 * the rule of a class a script adds), and so does one the design wrote under that name. Any other @keyframes of the
+	 * engine's stays: a script of the design's may run it.
+	 *
+	 * @param string $generated What the engine wrote.
+	 * @param string $before    The sheet before the engine's, and the markup.
+	 * @param string $after     The sheet after the engine's.
+	 */
+	private static function needed_keyframes( string $generated, string $before, string $after ): string {
+		$frames = self::top_keyframes( $generated );
+		if ( $frames === array() ) {
+			return $generated;
+		}
+
+		$later = array();
+		foreach ( self::top_keyframes( $after ) as $frame ) {
+			$later[ $frame['name'] ] = true;
+		}
+
+		$rest = '';
+		$at   = 0;
+		foreach ( $frames as $frame ) {
+			$rest .= substr( $generated, $at, $frame['start'] - $at );
+			$at    = $frame['end'];
+		}
+		$rest    .= substr( $generated, $at ) . "\n" . $before . "\n" . $after;
+		$defaults = Tailwind\Theme::default_keyframes();
+
+		$out = '';
+		$at  = 0;
+		foreach ( $frames as $frame ) {
+			$name = $frame['name'];
+			$text = substr( $generated, $frame['start'], $frame['end'] - $frame['start'] );
+			$out .= substr( $generated, $at, $frame['start'] - $at );
+			$at   = $frame['end'];
+			$used = ! isset( $defaults[ $name ] ) || $text !== $defaults[ $name ]
+				|| preg_match( '/(?<![\w-])' . preg_quote( $name, '/' ) . '(?![\w-])/', $rest ) === 1;
+			if ( $used && ! isset( $later[ $name ] ) ) {
+				$out .= $text;
+			} elseif ( ( $generated[ $at ] ?? '' ) === "\n" ) {
+				++$at;
+			}
+		}
+
+		return $out . substr( $generated, $at );
+	}
+
+	/**
+	 * The @keyframes at the top level of a sheet, not those inside another at-rule, with where each starts and ends.
+	 *
+	 * @return array<int, array{name: string, start: int, end: int}>
+	 */
+	private static function top_keyframes( string $css ): array {
+		$out   = array();
+		$len   = strlen( $css );
+		$depth = 0;
+		$start = -1;
+		$name  = '';
+		$i     = 0;
+		while ( $i < $len ) {
+			$ch = $css[ $i ];
+			if ( $ch === '/' && ( $css[ $i + 1 ] ?? '' ) === '*' ) {
+				$end = strpos( $css, '*/', $i + 2 );
+				$i   = $end === false ? $len : $end + 2;
+				continue;
+			}
+			if ( $ch === '"' || $ch === "'" ) {
+				$j = $i + 1;
+				while ( $j < $len && $css[ $j ] !== $ch ) {
+					$j += $css[ $j ] === '\\' ? 2 : 1;
+				}
+				$i = $j + 1;
+				continue;
+			}
+			if ( $ch === '\\' ) {
+				$i += 2;
+				continue;
+			}
+			if ( $depth === 0 && $ch === '@' && preg_match( '/\G@keyframes\s+([A-Za-z_-][\w-]*)\s*\{/', $css, $m, 0, $i ) === 1 ) {
+				$start = $i;
+				$name  = $m[1];
+				$depth = 1;
+				$i    += strlen( $m[0] );
+				continue;
+			}
+			if ( $ch === '{' ) {
+				++$depth;
+			} elseif ( $ch === '}' && $depth > 0 ) {
+				--$depth;
+				if ( $depth === 0 && $start >= 0 ) {
+					$out[] = array(
+						'name'  => $name,
+						'start' => $start,
+						'end'   => $i + 1,
+					);
+					$start = -1;
+				}
+			}
+			++$i;
+		}
+
+		return $out;
 	}
 
 	/**
