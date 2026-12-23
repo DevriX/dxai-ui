@@ -86,6 +86,10 @@ jobs:
       - name: A design's rules for its root's children reach the page's sections
         run: DXUI_PHP="$(command -v php)" node bin/verify-root-children.cjs
 
+      # Tabs whose panel shows the item a state picks from a list: the panel follows the tab pressed, however the pick is written.
+      - name: The page runtime shows the item a tab picks
+        run: DXUI_PHP="$(command -v php)" node bin/verify-picked-item.cjs
+
       # The end of an import says when its checks found a problem, and lists them open above its buttons (no browser, no site).
       - name: The import result shows what the import checks found
         run: node bin/verify-import-summary.mjs

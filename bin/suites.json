@@ -139,7 +139,7 @@
 		{ "file": "verify-admin-a11y.mjs", "group": "browser", "needs": "Node only (no browser, no site); CI runs it in the static job" },
 		{ "file": "verify-admin-wording.mjs", "group": "browser", "needs": "Node only (no browser, no site); CI runs it in the static job" },
 		{ "file": "verify-import.cjs", "group": "browser", "needs": "a browser, design archives and the React oracle (see full-verification notes)" },
-		{ "file": "verify-picked-item.cjs", "group": "browser", "needs": "a browser and PHP (no site)" },
+		{ "file": "verify-picked-item.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-rail.cjs", "group": "browser", "needs": "a browser and a test site" },
 		{ "file": "verify-dc-form-steps.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
 		{ "file": "verify-dc-attr-maps.cjs", "group": "browser", "needs": "a browser and PHP (no site); CI runs it in the static job" },
