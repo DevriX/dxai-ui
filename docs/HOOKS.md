@@ -1,10 +1,10 @@
 # Hooks
 
-The filters and actions DX fires, from the code: 70 filters, 1 action. Each says what the comment above its call says, the values it passes (the first is the value a filter returns) and where it is called.
+The filters and actions DX fires, from the code: 74 filters, 1 action. Each says what the comment above its call says, the values it passes (the first is the value a filter returns) and where it is called.
 
 This file is written by `node bin/hooks-doc.cjs`; CI fails when it is not what the code says (`--check`). To document a hook, write the comment above the line that fires it.
 
-**Filters:** [`dx_ui_accessible_markup`](#dx_ui_accessible_markup) · [`dx_ui_adopt_brand`](#dx_ui_adopt_brand) · [`dx_ui_arrange_sections`](#dx_ui_arrange_sections) · [`dx_ui_block_library_facts`](#dx_ui_block_library_facts) · [`dx_ui_block_library_themes`](#dx_ui_block_library_themes) · [`dx_ui_chrome_mode`](#dx_ui_chrome_mode) · [`dx_ui_copies_old_page`](#dx_ui_copies_old_page) · [`dx_ui_copy_engine`](#dx_ui_copy_engine) · [`dx_ui_crawl_use_ai`](#dx_ui_crawl_use_ai) · [`dx_ui_crawl_words`](#dx_ui_crawl_words) · [`dx_ui_default_template`](#dx_ui_default_template) · [`dx_ui_default_template_draws_design`](#dx_ui_default_template_draws_design) · [`dx_ui_design_system`](#dx_ui_design_system) · [`dx_ui_dx_themes`](#dx_ui_dx_themes) · [`dx_ui_fence_theme`](#dx_ui_fence_theme) · [`dx_ui_fold_wrappers`](#dx_ui_fold_wrappers) · [`dx_ui_font_fallbacks`](#dx_ui_font_fallbacks) · [`dx_ui_fonts_on_import`](#dx_ui_fonts_on_import) · [`dx_ui_footer_holders`](#dx_ui_footer_holders) · [`dx_ui_harmony`](#dx_ui_harmony) · [`dx_ui_harvest_unreferenced`](#dx_ui_harvest_unreferenced) · [`dx_ui_image_quality`](#dx_ui_image_quality) · [`dx_ui_image_sizes`](#dx_ui_image_sizes) · [`dx_ui_import_round_seconds`](#dx_ui_import_round_seconds) · [`dx_ui_inline_styles`](#dx_ui_inline_styles) · [`dx_ui_install_chrome`](#dx_ui_install_chrome) · [`dx_ui_interactivity`](#dx_ui_interactivity) · [`dx_ui_late_fonts`](#dx_ui_late_fonts) · [`dx_ui_lazy_below`](#dx_ui_lazy_below) · [`dx_ui_lcp_preload`](#dx_ui_lcp_preload) · [`dx_ui_legible_text`](#dx_ui_legible_text) · [`dx_ui_menu_pages_hosts`](#dx_ui_menu_pages_hosts) · [`dx_ui_menu_pages_live`](#dx_ui_menu_pages_live) · [`dx_ui_meta_description`](#dx_ui_meta_description) · [`dx_ui_native_blocks_on_import`](#dx_ui_native_blocks_on_import) · [`dx_ui_native_converters`](#dx_ui_native_converters) · [`dx_ui_network_activation_sites`](#dx_ui_network_activation_sites) · [`dx_ui_new_page_status`](#dx_ui_new_page_status) · [`dx_ui_page_css_trim`](#dx_ui_page_css_trim) · [`dx_ui_pages_engine`](#dx_ui_pages_engine) · [`dx_ui_picture_sizes`](#dx_ui_picture_sizes) · [`dx_ui_restyle_engine`](#dx_ui_restyle_engine) · [`dx_ui_seo_plugin`](#dx_ui_seo_plugin) · [`dx_ui_site_links`](#dx_ui_site_links) · [`dx_ui_style_rules_markup`](#dx_ui_style_rules_markup) · [`dx_ui_team_library`](#dx_ui_team_library) · [`dx_ui_template`](#dx_ui_template) · [`dx_ui_template_fonts_choice`](#dx_ui_template_fonts_choice) · [`dx_ui_template_fonts_live`](#dx_ui_template_fonts_live) · [`dx_ui_templates`](#dx_ui_templates) · [`dx_ui_theme_color_mode`](#dx_ui_theme_color_mode) · [`dx_ui_theme_components`](#dx_ui_theme_components) · [`dx_ui_theme_fonts`](#dx_ui_theme_fonts) · [`dx_ui_theme_fonts_follow`](#dx_ui_theme_fonts_follow) · [`dx_ui_theme_has_block_library`](#dx_ui_theme_has_block_library) · [`dx_ui_theme_has_youtube_facade`](#dx_ui_theme_has_youtube_facade) · [`dx_ui_theme_option`](#dx_ui_theme_option) · [`dx_ui_transfer_font_hosts`](#dx_ui_transfer_font_hosts) · [`dx_ui_transfer_step_seconds`](#dx_ui_transfer_step_seconds) · [`dx_ui_trim_min_bytes`](#dx_ui_trim_min_bytes) · [`dx_ui_trim_theme_css`](#dx_ui_trim_theme_css) · [`dx_ui_trusted_proxies`](#dx_ui_trusted_proxies) · [`dx_ui_update_channel`](#dx_ui_update_channel) · [`dx_ui_update_checkout`](#dx_ui_update_checkout) · [`dx_ui_update_repository`](#dx_ui_update_repository) · [`dx_ui_use_dx_picture`](#dx_ui_use_dx_picture) · [`dx_ui_video_hidden_embeds`](#dx_ui_video_hidden_embeds) · [`dx_ui_webp`](#dx_ui_webp) · [`dx_ui_zip_limits`](#dx_ui_zip_limits) · [`dx_ui_zip_work_root`](#dx_ui_zip_work_root)
+**Filters:** [`dx_ui_accessible_markup`](#dx_ui_accessible_markup) · [`dx_ui_adopt_brand`](#dx_ui_adopt_brand) · [`dx_ui_arrange_sections`](#dx_ui_arrange_sections) · [`dx_ui_block_library_facts`](#dx_ui_block_library_facts) · [`dx_ui_block_library_themes`](#dx_ui_block_library_themes) · [`dx_ui_chrome_content_callback`](#dx_ui_chrome_content_callback) · [`dx_ui_chrome_mode`](#dx_ui_chrome_mode) · [`dx_ui_copies_old_page`](#dx_ui_copies_old_page) · [`dx_ui_copy_engine`](#dx_ui_copy_engine) · [`dx_ui_crawl_use_ai`](#dx_ui_crawl_use_ai) · [`dx_ui_crawl_words`](#dx_ui_crawl_words) · [`dx_ui_default_template`](#dx_ui_default_template) · [`dx_ui_default_template_draws_design`](#dx_ui_default_template_draws_design) · [`dx_ui_design_system`](#dx_ui_design_system) · [`dx_ui_dx_themes`](#dx_ui_dx_themes) · [`dx_ui_fence_theme`](#dx_ui_fence_theme) · [`dx_ui_fold_wrappers`](#dx_ui_fold_wrappers) · [`dx_ui_font_fallbacks`](#dx_ui_font_fallbacks) · [`dx_ui_fonts_on_import`](#dx_ui_fonts_on_import) · [`dx_ui_footer_holders`](#dx_ui_footer_holders) · [`dx_ui_form_limits`](#dx_ui_form_limits) · [`dx_ui_harmony`](#dx_ui_harmony) · [`dx_ui_harvest_unreferenced`](#dx_ui_harvest_unreferenced) · [`dx_ui_image_quality`](#dx_ui_image_quality) · [`dx_ui_image_sizes`](#dx_ui_image_sizes) · [`dx_ui_import_round_seconds`](#dx_ui_import_round_seconds) · [`dx_ui_inline_styles`](#dx_ui_inline_styles) · [`dx_ui_install_chrome`](#dx_ui_install_chrome) · [`dx_ui_interactivity`](#dx_ui_interactivity) · [`dx_ui_late_fonts`](#dx_ui_late_fonts) · [`dx_ui_lazy_below`](#dx_ui_lazy_below) · [`dx_ui_lcp_preload`](#dx_ui_lcp_preload) · [`dx_ui_legible_text`](#dx_ui_legible_text) · [`dx_ui_menu_pages_hosts`](#dx_ui_menu_pages_hosts) · [`dx_ui_menu_pages_live`](#dx_ui_menu_pages_live) · [`dx_ui_meta_description`](#dx_ui_meta_description) · [`dx_ui_native_blocks_on_import`](#dx_ui_native_blocks_on_import) · [`dx_ui_native_converters`](#dx_ui_native_converters) · [`dx_ui_network_activation_sites`](#dx_ui_network_activation_sites) · [`dx_ui_new_page_status`](#dx_ui_new_page_status) · [`dx_ui_page_css_trim`](#dx_ui_page_css_trim) · [`dx_ui_pages_engine`](#dx_ui_pages_engine) · [`dx_ui_picture_sizes`](#dx_ui_picture_sizes) · [`dx_ui_restyle_engine`](#dx_ui_restyle_engine) · [`dx_ui_seo_plugin`](#dx_ui_seo_plugin) · [`dx_ui_site_links`](#dx_ui_site_links) · [`dx_ui_snapshots_kept`](#dx_ui_snapshots_kept) · [`dx_ui_style_rules_markup`](#dx_ui_style_rules_markup) · [`dx_ui_team_library`](#dx_ui_team_library) · [`dx_ui_template`](#dx_ui_template) · [`dx_ui_template_fonts_choice`](#dx_ui_template_fonts_choice) · [`dx_ui_template_fonts_live`](#dx_ui_template_fonts_live) · [`dx_ui_templates`](#dx_ui_templates) · [`dx_ui_theme_color_mode`](#dx_ui_theme_color_mode) · [`dx_ui_theme_components`](#dx_ui_theme_components) · [`dx_ui_theme_fonts`](#dx_ui_theme_fonts) · [`dx_ui_theme_fonts_follow`](#dx_ui_theme_fonts_follow) · [`dx_ui_theme_has_block_library`](#dx_ui_theme_has_block_library) · [`dx_ui_theme_has_youtube_facade`](#dx_ui_theme_has_youtube_facade) · [`dx_ui_theme_option`](#dx_ui_theme_option) · [`dx_ui_transfer_font_hosts`](#dx_ui_transfer_font_hosts) · [`dx_ui_transfer_step_seconds`](#dx_ui_transfer_step_seconds) · [`dx_ui_trim_min_bytes`](#dx_ui_trim_min_bytes) · [`dx_ui_trim_presets`](#dx_ui_trim_presets) · [`dx_ui_trim_theme_css`](#dx_ui_trim_theme_css) · [`dx_ui_trusted_proxies`](#dx_ui_trusted_proxies) · [`dx_ui_update_channel`](#dx_ui_update_channel) · [`dx_ui_update_checkout`](#dx_ui_update_checkout) · [`dx_ui_update_repository`](#dx_ui_update_repository) · [`dx_ui_use_dx_picture`](#dx_ui_use_dx_picture) · [`dx_ui_video_hidden_embeds`](#dx_ui_video_hidden_embeds) · [`dx_ui_webp`](#dx_ui_webp) · [`dx_ui_zip_limits`](#dx_ui_zip_limits) · [`dx_ui_zip_work_root`](#dx_ui_zip_work_root)
 
 **Actions:** [`dx_ui_theme_colors_changed`](#dx_ui_theme_colors_changed)
 
@@ -30,7 +30,7 @@ then keeps its own literal colours from its stylesheet, and the
 site's global styles are left as they are. `dx_ui_adopt_brand`
 overrides this.
 
-- `src/Theme/Design_Theme_Json.php:164` — value and arguments: `\DX_UI\Theme\Theme_Compat::may_install_chrome()`, `$page_id`
+- `src/Theme/Design_Theme_Json.php:247` — value and arguments: `\DX_UI\Theme\Theme_Compat::may_install_chrome()`, `$page_id`
 
 ### dx_ui_arrange_sections
 
@@ -52,6 +52,15 @@ The themes whose pages may take the library's sections.
 @param array<int, string> $themes Theme folder names (the child's or the parent's).
 
 - `src/Pages/Block_Library.php:189` — value and arguments: `$themes`
+
+### dx_ui_chrome_content_callback
+
+Whether a callback of `the_content` runs on the header and the footer the DX template draws.
+@param bool     $keep     Whether it is WordPress's or the plugin's.
+@param callable $callback The callback.
+@param int      $priority Its priority.
+
+- `src/Chrome/Template_Chrome.php:382` — value and arguments: `$keep`, `$callback['function']`, `(int) $priority`
 
 ### dx_ui_chrome_mode
 
@@ -75,7 +84,7 @@ _No comment above the call yet._
 The engine that answers: the one chosen in Settings (or the fallback the page restyler uses). A filter can give
 another, which is how this is tested without asking a provider.
 
-- `src/Pages/Copy_Writer.php:286` — value and arguments: `null`
+- `src/Pages/Copy_Writer.php:300` — value and arguments: `null`
 
 ### dx_ui_crawl_use_ai
 
@@ -87,8 +96,8 @@ deterministic pass alone. Filterable, so a site can turn the
 paid calls off for the crawl, and so the crawl can be tested
 end to end without spending anyone's credit.
 
-- `src/API/Converter_Controller.php:388` — value and arguments: `true`, `0`
-- `src/Structures/Site_From_Menu.php:285` — value and arguments: `! is_wp_error( $restyler->engine() )`, `$home_id`
+- `src/API/Converter_Controller.php:389` — value and arguments: `true`, `0`
+- `src/Structures/Site_From_Menu.php:288` — value and arguments: `! is_wp_error( $restyler->engine() )`, `$home_id`
 
 ### dx_ui_crawl_words
 
@@ -96,7 +105,7 @@ Whether a page built from an old site's page has its words written by the AI cho
 measure of its Home's sections. Default: when an AI is chosen and has a key.
 @param bool $write true.
 
-- `src/Structures/Site_From_Menu.php:822` — value and arguments: `true`
+- `src/Structures/Site_From_Menu.php:830` — value and arguments: `true`
 
 ### dx_ui_default_template
 
@@ -104,7 +113,7 @@ The template a design's pages are given when they are made.
 @param string $slug 'dxui-template.php' (the default), 'dxui-blank.php', or 'default' (the theme's Default template: the theme's
                     header and footer, the design's sections kept off its CSS).
 
-- `src/Theme/Blank_Template.php:121` — value and arguments: `self::TEMPLATE`
+- `src/Theme/Blank_Template.php:124` — value and arguments: `self::TEMPLATE`
 
 ### dx_ui_default_template_draws_design
 
@@ -114,7 +123,7 @@ or by the theme, as any page of its own (the default: the theme's header and foo
 @param bool $draws   Draw it as the design (default false).
 @param int  $post_id The page, 0 when the import asks which template to give a new page.
 
-- `src/Theme/Blank_Template.php:91` — value and arguments: `false`, `$post_id`
+- `src/Theme/Blank_Template.php:94` — value and arguments: `false`, `$post_id`
 
 ### dx_ui_design_system
 
@@ -178,7 +187,15 @@ Nothing but those pages is written.
 @param array<string, mixed> $record  The stored footer they show.
 @param int                  $page_id The page of the design being imported.
 
-- `src/Structures/Structure_Repository.php:1484` — value and arguments: `$holders`, `$record`, `$page_id`
+- `src/Structures/Structure_Repository.php:1541` — value and arguments: `$holders`, `$record`, `$page_id`
+
+### dx_ui_form_limits
+
+The most a submission may hold: `fields` fields, each of at most
+`value` characters (a list's items counted together), `total`
+characters in all. A form of the plugin has four fields by default.
+
+- `src/API/Form_Controller.php:241` — value and arguments: `array()`
 
 ### dx_ui_harmony
 
@@ -205,7 +222,7 @@ name (as written or URL-encoded) appears in any of the design's text
 files; the `dx_ui_harvest_unreferenced` filter brings back the old
 upload-everything behaviour for a design that builds paths at run time.
 
-- `src/Media/Asset_Harvester.php:140` — value and arguments: `false`
+- `src/Media/Asset_Harvester.php:150` — value and arguments: `false`
 
 ### dx_ui_image_quality
 
@@ -223,21 +240,21 @@ srcset and sizes.
 @param bool $on Whether the page is a design's.
 @param int  $id The page.
 
-- `src/Media/Image_Sizes.php:102` — value and arguments: `$id > 0 && Page_Meta::is_design_page( $id )`, `$id`
+- `src/Media/Image_Sizes.php:391` — value and arguments: `$id > 0 && Page_Meta::is_design_page( $id )`, `$id`
 
 ### dx_ui_import_round_seconds
 
 Seconds one round of an import in rounds adds files for: 20, a third of WP Engine's 60-second limit, like the steps of a
 page package's import (Transfer\Page_Import::step_budget()). Filterable: `dx_ui_import_round_seconds`.
 
-- `src/API/Converter_Controller.php:1100` — value and arguments: `20.0`
+- `src/API/Converter_Controller.php:1131` — value and arguments: `20.0`
 
 ### dx_ui_inline_styles
 
 Whether the plugin's small stylesheets are written into the page (WordPress decides which, by size).
 @param bool $on Default true.
 
-- `src/Media/Inline_Styles.php:39` — value and arguments: `true`
+- `src/Media/Inline_Styles.php:135` — value and arguments: `true`
 
 ### dx_ui_install_chrome
 
@@ -258,7 +275,7 @@ overrides the answer.
 
 Whether the site drives a design's states with the Interactivity API: the setting, or `dx_ui_interactivity`.
 
-- `src/Blocks/Interactivity.php:56` — value and arguments: `! empty( Options::get()['interactivity'] )`
+- `src/Blocks/Interactivity.php:57` — value and arguments: `! empty( Options::get()['interactivity'] )`
 
 ### dx_ui_late_fonts
 
@@ -344,8 +361,8 @@ Converters, in the order they run.
 
 `dx_ui_network_activation_sites`: how many sites of the network a network-wide (de)activation goes through, at most (500).
 
-- `src/Plugin.php:225` — value and arguments: `500`
-- `src/Plugin.php:337` — value and arguments: `500`
+- `src/Plugin.php:229` — value and arguments: `500`
+- `src/Plugin.php:341` — value and arguments: `500`
 - `src/Support/Runtime.php:95` — value and arguments: `500`
 
 ### dx_ui_new_page_status
@@ -357,8 +374,8 @@ a draft while a person looks at the whole site before it goes live (Network\Site
 @param string $status  'publish'.
 @param int    $home_id The design's Home.
 
-- `src/Pages/Team_Pages.php:2033` — value and arguments: `'publish'`, `$home`
-- `src/Structures/Site_From_Menu.php:982` — value and arguments: `'publish'`, `$home_id`
+- `src/Pages/Team_Pages.php:2083` — value and arguments: `'publish'`, `$home`
+- `src/Structures/Site_From_Menu.php:991` — value and arguments: `'publish'`, `$home_id`
 
 ### dx_ui_page_css_trim
 
@@ -372,7 +389,7 @@ Whether this page's stylesheet keeps only the rules its markup can use (Page_Css
 
 `dx_ui_pages_engine`: what builds the pages the design's menu links to — 'design' (from its own sections) or 'ai' — for this Home.
 
-- `src/Structures/Site_From_Menu.php:306` — value and arguments: `$engine === 'ai' ? 'ai' : 'design'`, `$home_id`
+- `src/Structures/Site_From_Menu.php:309` — value and arguments: `$engine === 'ai' ? 'ai' : 'design'`, `$home_id`
 
 ### dx_ui_picture_sizes
 
@@ -409,6 +426,15 @@ Whether a design's links are read as the site has them: under its folder, and to
 
 - `src/Chrome/Site_Links.php:225` — value and arguments: `true`
 
+### dx_ui_snapshots_kept
+
+How many snapshots of a design's Home are kept: the newest, the import just made, and the ones before it that the
+design's History offers to restore. At least 1. A host short of database space can keep fewer.
+@param int $kept    5 by default.
+@param int $page_id The design's Home.
+
+- `src/Structures/Structure_Repository.php:2997` — value and arguments: `self::SNAPSHOTS_KEPT`, `$page_id`
+
 ### dx_ui_style_rules_markup
 
 Filters the block markup whose styles are written with a page's.
@@ -435,7 +461,7 @@ What the library is for in a run of the pages made from a Home (LIBRARY).
 The template to use, by slug ('generic' for the generic library); '' for the active theme's own.
 @param string $slug
 
-- `src/Pages/Template.php:116` — value and arguments: `''`
+- `src/Pages/Template.php:126` — value and arguments: `''`
 
 ### dx_ui_template_fonts_choice
 
@@ -519,7 +545,7 @@ A value of Theme Global Settings, from somewhere else (a site that keeps them an
 Hosts a packaged page may load font stylesheets from.
 @param array<int, string> $hosts
 
-- `src/Transfer/Page_Import.php:1493` — value and arguments: `self::FONT_HOSTS`
+- `src/Transfer/Page_Import.php:1494` — value and arguments: `self::FONT_HOSTS`
 
 ### dx_ui_transfer_step_seconds
 
@@ -528,13 +554,21 @@ How long one step of an import from the admin screen may add media:
 PHP's own limit is lower and cannot be raised. Filterable
 (`dx_ui_transfer_step_seconds`); 0 imports in one request.
 
-- `src/Transfer/Page_Import.php:200` — value and arguments: `$budget`
+- `src/Transfer/Page_Import.php:201` — value and arguments: `$budget`
 
 ### dx_ui_trim_min_bytes
 
 `dx_ui_trim_min_bytes`: the smallest page, in bytes, whose unused theme CSS is trimmed (never under 16 KB).
 
-- `src/Theme/Theme_Trim.php:97` — value and arguments: `self::MIN_BYTES`
+- `src/Theme/Theme_Trim.php:145` — value and arguments: `self::MIN_BYTES`
+
+### dx_ui_trim_presets
+
+Whether a design's page leaves out the rules of the preset classes (`.has-{slug}-color` and the like) it does not use.
+@param bool $trim    Leave them out (default true).
+@param int  $post_id The page.
+
+- `src/Theme/Preset_Trim.php:45` — value and arguments: `true`, `(int) get_queried_object_id()`
 
 ### dx_ui_trim_theme_css
 
@@ -560,31 +594,30 @@ none). `dx_ui_trim_theme_css` (bool, post id) and the setting `dx_ui_trim_theme`
 
 ### dx_ui_trusted_proxies
 
-The connecting address. X-Forwarded-For is only believed when the
-connection comes from a proxy the site lists as trusted (the
-dx_ui_trusted_proxies filter): anyone can send the header, so
-trusting it by default let a bot pick a fresh address per request
-and never reach the limit.
+Proxies whose X-Forwarded-For is believed, as addresses or CIDR
+ranges. None by default: anyone can send the header. Behind one
+not listed (a CDN, a load balancer), every visitor is counted as
+the proxy's address, and they share one limit.
 
-- `src/API/Form_Controller.php:227` — value and arguments: `array()`
+- `src/API/Form_Controller.php:295` — value and arguments: `array()`
 
 ### dx_ui_update_channel
 
 `dx_ui_update_channel`: 'stable' (releases only) or 'beta' (pre-releases too); by default the channel of the version running.
 
-- `src/Update/Github_Updater.php:72` — value and arguments: `$default`
+- `src/Update/Github_Updater.php:138` — value and arguments: `$default`
 
 ### dx_ui_update_checkout
 
 `dx_ui_update_checkout`: whether this copy is a development checkout, which is offered no update.
 
-- `src/Update/Github_Updater.php:65` — value and arguments: `$checkout`
+- `src/Update/Github_Updater.php:131` — value and arguments: `$checkout`
 
 ### dx_ui_update_repository
 
 `dx_ui_update_repository`: the GitHub repository ("owner/name") DX updates from; '' switches the updates off.
 
-- `src/Update/Github_Updater.php:48` — value and arguments: `self::REPOSITORY`
+- `src/Update/Github_Updater.php:114` — value and arguments: `self::REPOSITORY`
 
 ### dx_ui_use_dx_picture
 
@@ -640,12 +673,14 @@ room is the import refused for space.
 
 Remove import work folders left in the temp directory by a request that
 was killed before it could clean up (Zip_Extractor makes them there as
-`dx-ui-tmp-` plus 16 hex digits; the ones in uploads/dx-ui are removed
-per site above). Only this exact pattern, and only folders PHP may write,
-so another account's on a shared /tmp is left alone.
+`dx-ui-tmp-` plus 16 hex digits), and the folders of imports in steps that
+were left there (Import_Job, when uploads/dx-ui could not hold them:
+`dx-ui-job-` plus 32 hex digits). The ones in uploads/dx-ui are removed per
+site above. Only these exact patterns, and only folders PHP may write, so
+another account's on a shared /tmp is left alone.
 
 - `src/Connectors/Zip_Extractor.php:876` — value and arguments: `get_temp_dir()`
-- `uninstall.php:293` — value and arguments: `get_temp_dir()`
+- `uninstall.php:299` — value and arguments: `get_temp_dir()`
 
 ## Actions
 

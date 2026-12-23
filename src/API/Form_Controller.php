@@ -105,19 +105,20 @@ final class Form_Controller extends \WP_REST_Controller {
 		if ( $legacy ) {
 			unset( $params['website'] );
 		}
-		$safe = array();
-		foreach ( $params as $key => $value ) {
-			$key = sanitize_key( (string) $key );
-			if ( $key === '' || $key === 'page_id' ) {
-				if ( $key === 'page_id' ) {
-					$safe['page_id'] = absint( $value );
-				}
-				continue;
-			}
-			$safe[ $key ] = is_array( $value )
-				? array_map( 'sanitize_text_field', $value )
-				: sanitize_textarea_field( (string) $value );
+		$page = absint( $params['page_id'] ?? 0 );
+		unset( $params['page_id'] );
+
+		$fields = self::fields( $params );
+		if ( is_wp_error( $fields ) ) {
+			return $fields;
 		}
+		/*
+		 * The page the form was sent from, as the form wrote it: a published
+		 * page anyone may see, or none. Any number was stored before, so an
+		 * entry could name a private page or one that never held a form.
+		 */
+		$post = $page > 0 ? get_post( $page ) : null;
+		$safe = array( 'page_id' => $post instanceof \WP_Post && 'publish' === $post->post_status && is_post_publicly_viewable( $post ) ? $page : 0 ) + $fields;
 
 		$title = sprintf(
 			/* translators: %s datetime */
@@ -139,7 +140,7 @@ final class Form_Controller extends \WP_REST_Controller {
 				 */
 				'post_content' => wp_slash( wp_json_encode( $safe, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) ?: '' ),
 				'meta_input'   => array(
-					'_dx_ui_page_id' => $safe['page_id'] ?? 0,
+					'_dx_ui_page_id' => $safe['page_id'],
 				),
 			),
 			true
@@ -215,20 +216,134 @@ final class Form_Controller extends \WP_REST_Controller {
 		);
 	}
 
-	private function rate_limit( WP_REST_Request $request ): true|\WP_Error {
+	/**
+	 * The fields of a submission, cleaned, or an error when it is more than
+	 * a form sends.
+	 *
+	 * Any number of fields of any size used to be stored as an entry and
+	 * mailed to the site's admin, from a route anyone can call. The form
+	 * cannot be found from the request to compare against — it may sit in a
+	 * template part, a pattern or a footer widget, and page_id names the page
+	 * it was shown on — so a submission is held to what a form holds instead:
+	 * a number of fields, a length for each, a length for all. Over any of
+	 * them, nothing is stored and nothing sent (413).
+	 *
+	 * @param array<string, mixed> $params The request's fields, the form's own (nonce, trap, page_id) taken out.
+	 * @return array<string, string|array<int, string>>|\WP_Error
+	 */
+	public static function fields( array $params ): array|\WP_Error {
 		/*
-		 * The connecting address. X-Forwarded-For is only believed when the
-		 * connection comes from a proxy the site lists as trusted (the
-		 * dx_ui_trusted_proxies filter): anyone can send the header, so
-		 * trusting it by default let a bot pick a fresh address per request
-		 * and never reach the limit.
+		 * The most a submission may hold: `fields` fields, each of at most
+		 * `value` characters (a list's items counted together), `total`
+		 * characters in all. A form of the plugin has four fields by default.
 		 */
-		$ip      = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '0.0.0.0';
-		$proxies = (array) apply_filters( 'dx_ui_trusted_proxies', array() );
-		$fwd     = $request->get_header( 'x-forwarded-for' );
-		if ( is_string( $fwd ) && $fwd !== '' && in_array( $ip, $proxies, true ) ) {
-			$ip = sanitize_text_field( trim( explode( ',', $fwd )[0] ) );
+		$limits = wp_parse_args(
+			(array) apply_filters( 'dx_ui_form_limits', array() ),
+			array(
+				'fields' => 30,
+				'value'  => 10000,
+				'total'  => 30000,
+			)
+		);
+		$too    = new \WP_Error( 'dx_ui_form_too_large', __( 'The form holds more than it can send.', 'dx-ui' ), array( 'status' => 413 ) );
+		if ( count( $params ) > (int) $limits['fields'] ) {
+			return $too;
 		}
+		$safe  = array();
+		$total = 0;
+		foreach ( $params as $key => $value ) {
+			$key = sanitize_key( (string) $key );
+			if ( $key === '' || strlen( $key ) > 64 ) {
+				return $too;
+			}
+			// A field is a value, or a list of values (`name[]`); nothing deeper.
+			$list = is_array( $value ) ? array_values( $value ) : array( $value );
+			if ( array_filter( $list, static fn( $v ): bool => ! is_scalar( $v ) && null !== $v ) !== array() ) {
+				return $too;
+			}
+			$list = array_map( static fn( $v ): string => (string) $v, $list );
+			$size = array_sum( array_map( 'mb_strlen', $list ) );
+			$total += $size;
+			if ( $size > (int) $limits['value'] || $total > (int) $limits['total'] ) {
+				return $too;
+			}
+			$safe[ $key ] = is_array( $value ) ? array_map( 'sanitize_text_field', $list ) : sanitize_textarea_field( $list[0] );
+		}
+
+		return $safe;
+	}
+
+	/**
+	 * The address a submission is counted under.
+	 *
+	 * The connecting address, unless it is a proxy: then the address that
+	 * proxy saw. A proxy is one the site lists as trusted (the
+	 * dx_ui_trusted_proxies filter: addresses, or ranges such as
+	 * `173.245.48.0/20`). X-Forwarded-For is read from the right, where each
+	 * trusted proxy wrote the address it saw: its left end is whatever the
+	 * client sent, and reading it there let a bot name a fresh address per
+	 * request behind a listed proxy and never reach the limit.
+	 */
+	public static function client_ip( string $remote, string $forwarded ): string {
+		$remote = false !== filter_var( $remote, FILTER_VALIDATE_IP ) ? $remote : '0.0.0.0';
+		/*
+		 * Proxies whose X-Forwarded-For is believed, as addresses or CIDR
+		 * ranges. None by default: anyone can send the header. Behind one
+		 * not listed (a CDN, a load balancer), every visitor is counted as
+		 * the proxy's address, and they share one limit.
+		 */
+		$proxies = array_values( array_filter( array_map( 'strval', (array) apply_filters( 'dx_ui_trusted_proxies', array() ) ) ) );
+		$address = $remote;
+		$hops    = array_reverse( array_filter( array_map( 'trim', explode( ',', $forwarded ) ) ) );
+		foreach ( $hops as $hop ) {
+			if ( ! self::listed( $address, $proxies ) ) {
+				break;
+			}
+			if ( false === filter_var( $hop, FILTER_VALIDATE_IP ) ) {
+				break;
+			}
+			$address = $hop;
+		}
+
+		return $address;
+	}
+
+	/**
+	 * Whether an address is one of the listed ones, or in a listed range.
+	 *
+	 * @param array<int, string> $list
+	 */
+	private static function listed( string $ip, array $list ): bool {
+		$bin = @inet_pton( $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- an address that is none is simply not listed.
+		if ( false === $bin ) {
+			return false;
+		}
+		foreach ( $list as $entry ) {
+			$parts = explode( '/', trim( $entry ), 2 );
+			$net   = @inet_pton( $parts[0] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( false === $net || strlen( $net ) !== strlen( $bin ) ) {
+				continue;
+			}
+			$bits = isset( $parts[1] ) && ctype_digit( $parts[1] ) ? (int) $parts[1] : strlen( $bin ) * 8;
+			if ( $bits > strlen( $bin ) * 8 ) {
+				continue;
+			}
+			$bytes = intdiv( $bits, 8 );
+			$rest  = $bits % 8;
+			if ( substr( $bin, 0, $bytes ) !== substr( $net, 0, $bytes ) ) {
+				continue;
+			}
+			if ( 0 === $rest || ( ( ord( $bin[ $bytes ] ) ^ ord( $net[ $bytes ] ) ) & ( 0xFF << ( 8 - $rest ) ) & 0xFF ) === 0 ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function rate_limit( WP_REST_Request $request ): true|\WP_Error {
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$ip     = self::client_ip( $remote, (string) $request->get_header( 'x-forwarded-for' ) );
 
 		$key   = 'dx_ui_form_' . md5( $ip );
 		$count = (int) get_transient( $key );

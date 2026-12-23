@@ -117,9 +117,9 @@ final class Design_Html {
 	 *
 	 * Deleting it was the wrong intent anyway. Design_Html::wrap() and group()
 	 * both put the design's OWN class on the group div — `class="wp-block-group
-	 * rv-related"` — and Blog_Hydrator::article_section() then looks for the
-	 * nearest wrapping section or div around its heading. Removing the element
-	 * takes away the structure that caller is looking for. Taking off the one
+	 * rv-related"` — and Blog_Hydrator then looks for the section around its
+	 * heading. Removing the element takes away the structure that caller is
+	 * looking for. Taking off the one
 	 * class WordPress added leaves the design's element exactly as the design
 	 * wrote it, which is what this method is for, and cannot unbalance
 	 * anything because it rewrites an attribute instead of a tag.

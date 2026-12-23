@@ -69,6 +69,8 @@ final class Plugin {
 		// …and the same sections in the editor's inserter, made for the site they are inserted on.
 		( new \DX_UI\Pages\Library_Patterns() )->register();
 		( new Blank_Template() )->register();
+		// …and on its pages only the preset classes a page uses (WordPress 6.9+).
+		( new \DX_UI\Theme\Preset_Trim() )->register();
 		// The imported design's tokens as editable global-styles presets.
 		( new Design_Theme_Json() )->register();
 		// A design's tokens as a theme.json style variation, the site's when a person applies it (docs/PLAN-ARCHITECTURE.md, phase 2).
@@ -114,6 +116,8 @@ final class Plugin {
 		// The pages made for a design carry a key, so an import of another design never takes them.
 		if ( ! $render_only ) {
 			add_action( 'admin_init', array( \DX_UI\Pages\Team_Pages::class, 'upgrade' ), 42 );
+			// The team libraries kept before their folders were secured: an export under its own name, the folder closed to requests.
+			add_action( 'admin_init', array( \DX_UI\Pages\Library_Store::class, 'secure_all' ), 43 );
 			// … and wear the Home's header and footer as the Home has them: when the Home changes them, they change.
 			( new \DX_UI\Pages\Team_Chrome() )->register();
 		}

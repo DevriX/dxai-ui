@@ -30,6 +30,9 @@ final class Site_From_Menu {
 	/** The Home the pages are built from (page_for_path() finds the page built before for an old path by it). */
 	private int $home_id = 0;
 
+	/** Whether the page save_chrome_page() wrote last was there already, from an earlier import (updated, not created). */
+	private bool $page_was_there = false;
+
 	/**
 	 * Post meta on a crawled page: the page's own `post_modified_gmt` as it
 	 * stood after the importer's LAST write to it.
@@ -746,11 +749,16 @@ final class Site_From_Menu {
 		if ( $composed && (string) ( $current['seo_title'] ?? '' ) !== '' ) {
 			update_post_meta( $page_id, \DX_UI\Support\Page_Title::SEO_META, sanitize_text_field( (string) $current['seo_title'] ) );
 		}
-		$run['summary']['pages_created'][] = array(
+		$row = array(
 			'id'    => $page_id,
 			'label' => $title,
 			'path'  => $path,
 		);
+		// A page an earlier import made is updated in place: the result screen counts it apart from the pages this one created.
+		if ( $this->page_was_there ) {
+			$row['updated'] = true;
+		}
+		$run['summary']['pages_created'][]   = $row;
 		$run['summary']['path_map'][ $path ] = $page_id;
 		$run['summary']['link_pages'][]      = array(
 			'id'    => $page_id,
@@ -953,7 +961,8 @@ final class Site_From_Menu {
 		$slug = $this->page_slug( $path, $title );
 		$key  = $archive === '' ? '' : $archive . '#' . $slug;
 
-		$existing = $this->page_for_path( $path, $title, $archive );
+		$existing             = $this->page_for_path( $path, $title, $archive );
+		$this->page_was_there = $existing instanceof \WP_Post;
 		if ( $existing instanceof \WP_Post ) {
 			// An earlier import's page keeps its key (it may carry the legacy slug).
 			$held = (string) get_post_meta( (int) $existing->ID, '_dx_ui_page_key', true );

@@ -86,6 +86,8 @@ function MakeTheRest() {
 	const { toggleEditorPanelOpened } = useDispatch( editorStore );
 	const [ info, setInfo ] = useState( null );
 	const [ error, setError ] = useState( '' );
+	// Giving the page back could not be done: said in the panel, which stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 	const [ chosen, setChosen ] = useState( {} );
 	const [ run, setRun ] = useState( null );
 	const [ reload, setReload ] = useState( 0 );
@@ -163,13 +165,19 @@ function MakeTheRest() {
 					{ info.give_back && (
 						<Button
 							variant="link"
-							onClick={ () => apiFetch( { path: '/dx-ui/v1/copies/' + id + '/give-back', method: 'POST' } ).then( () => window.location.reload() ).catch( ( e ) => setError( e.message ) ) }
+							onClick={ () => {
+								setFailed( '' );
+								apiFetch( { path: '/dx-ui/v1/copies/' + id + '/give-back', method: 'POST' } )
+									.then( () => window.location.reload() )
+									.catch( ( e ) => setFailed( e.message || __( 'The page could not be given back.', 'dx-ui' ) ) );
+							} }
 						>
 							{ __( 'Give it back', 'dx-ui' ) }
 						</Button>
 					) }
 				</p>
 			) }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 			<p>
 				{ sprintf(
 					/* translators: 1: sections written for each page, 2: sections kept as they are */

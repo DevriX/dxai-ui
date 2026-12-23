@@ -99,12 +99,16 @@ final class Speed_Cli {
 			}
 			$fonts = Speed::fonts( $home );
 			if ( $action === 'status' || $action === 'apply' ) {
-				\WP_CLI::line( sprintf( '%d "%s": fonts %s (%s), %d files, %d KB.', $home, $title, $fonts['state'], implode( ', ', $fonts['families'] ), $fonts['files'], (int) round( $fonts['bytes'] / 1024 ) ) );
+				\WP_CLI::line( sprintf( '%d "%s": fonts %s (%s), %d files, %d KB; %d files, %d KB for the characters its Home shows.', $home, $title, $fonts['state'], implode( ', ', $fonts['families'] ), $fonts['files'], (int) round( $fonts['bytes'] / 1024 ), $fonts['page']['files'], (int) round( $fonts['page']['bytes'] / 1024 ) ) );
 			}
 		}
 		$trim = Speed::trim();
 		if ( $action === 'status' ) {
-			\WP_CLI::line( 'The theme\'s stylesheet is printed ' . ( $trim['enabled'] ? 'trimmed to the page.' : 'whole.' ) );
+			\WP_CLI::line(
+				$trim['reaches']
+					? 'The theme\'s stylesheet is printed ' . ( $trim['enabled'] ? 'trimmed to the page.' : 'whole.' )
+					: 'The theme\'s stylesheet is in no page that shows a design: DX UI\'s templates draw them all, without it.'
+			);
 			foreach ( $trim['pages'] as $page ) {
 				\WP_CLI::line( sprintf( '  %d "%s": %d KB -> %d KB', $page['id'], $page['title'], (int) round( $page['before'] / 1024 ), (int) round( $page['after'] / 1024 ) ) );
 			}

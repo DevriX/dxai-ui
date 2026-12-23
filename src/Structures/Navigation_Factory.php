@@ -974,13 +974,15 @@ final class Navigation_Factory {
 	 * A new block is written exactly as before (same attribute order, same
 	 * JSON flags), so an import that changes nothing writes the same bytes.
 	 *
-	 * @param array{label:string, url:string, children?:array, page_id?:int} $item
+	 * @param array{label:string, url:string, children?:array, page_id?:int, description?:string} $item
 	 * @param string               $inner Markup of the blocks nested under it.
 	 * @param array<string, mixed> $base  Attributes of the block it updates:
 	 *                                    what a person set on it (a class,
 	 *                                    opensInNewTab, a description) is
 	 *                                    kept; label and target are the
-	 *                                    design's.
+	 *                                    design's, and so is a description
+	 *                                    the design gives the item (the line
+	 *                                    under a dropdown item's title).
 	 */
 	private function item_block( array $item, bool $top, string $inner = '', array $base = array() ): string {
 		$page_id = (int) ( $item['page_id'] ?? 0 );
@@ -988,6 +990,9 @@ final class Navigation_Factory {
 		$attrs          = $base;
 		$attrs['label'] = (string) ( $item['label'] ?? '' );
 		$attrs['url']   = (string) ( $item['url'] ?? '#' );
+		if ( (string) ( $item['description'] ?? '' ) !== '' ) {
+			$attrs['description'] = (string) $item['description'];
+		}
 		$attrs['kind']  = $page_id > 0 ? 'post-type' : 'custom';
 		if ( $inner === '' ) {
 			$attrs['isTopLevelLink'] = $top;

@@ -630,6 +630,8 @@ final class Crawl_Job {
 			'label'     => is_array( $now ) ? (string) ( $now['label'] ?? $now['path'] ?? '' ) : '',
 			'phase'     => (string) ( $crawl['phase'] ?? '' ),
 			'created'   => count( (array) ( $summary['pages_created'] ?? array() ) ),
+			// Of them, the pages an earlier import made and this one updated in place.
+			'pages_updated' => count( array_filter( (array) ( $summary['pages_created'] ?? array() ), static fn( $row ): bool => is_array( $row ) && ! empty( $row['updated'] ) ) ),
 			'errors'    => count( (array) ( $summary['crawl_errors'] ?? array() ) ),
 			'done'      => $done,
 			/*
@@ -674,9 +676,13 @@ final class Crawl_Job {
 	 */
 	private static function queue_detail( array $queue, int $index, array $summary, bool $done ): array {
 		$created = array();
+		$updated = array();
 		foreach ( (array) ( $summary['pages_created'] ?? array() ) as $row ) {
 			if ( is_array( $row ) ) {
 				$created[ (string) ( $row['path'] ?? '' ) ] = (int) ( $row['id'] ?? 0 );
+				if ( ! empty( $row['updated'] ) ) {
+					$updated[ (string) ( $row['path'] ?? '' ) ] = true;
+				}
 			}
 		}
 		$skipped = array();
@@ -708,7 +714,7 @@ final class Crawl_Job {
 				$row['state'] = 'current';
 			} elseif ( $i < $index || $done ) {
 				if ( isset( $created[ $path ] ) ) {
-					$row['state'] = 'created';
+					$row['state'] = isset( $updated[ $path ] ) ? 'updated' : 'created';
 					$row['id']    = $created[ $path ];
 				} elseif ( isset( $skipped[ $path ] ) ) {
 					$row['state']  = 'skipped';

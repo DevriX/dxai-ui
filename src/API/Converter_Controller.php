@@ -30,6 +30,7 @@ use DX_UI\Engines\Engine_Factory;
 use DX_UI\Media\Asset_Harvester;
 use DX_UI\Media\Harvest_Paused;
 use DX_UI\Media\Pending_Sizes;
+use DX_UI\Pages\Section_Library;
 use DX_UI\Patterns\Pattern_Repository;
 use DX_UI\Settings\Options;
 use DX_UI\Structures\Crawl_Job;
@@ -478,9 +479,39 @@ final class Converter_Controller extends \WP_REST_Controller {
 		if ( is_array( $result['chrome'] ?? null ) ) {
 			$result['chrome'] = self::chrome_report( $result['chrome'], is_array( $result['chrome_mode'] ?? null ) ? $result['chrome_mode'] : array() );
 		}
+		if ( is_array( $result['checked_pages'] ?? null ) ) {
+			$result['audits'] = self::page_audits( $result['checked_pages'] );
+		}
 		$progress['result'] = $result;
 
 		return $progress;
+	}
+
+	/**
+	 * What the import checks found on pages of an import other than its Home, a page each: its title, its links and the checks
+	 * as the design's Pages tab shows them (Design_Status::checks()). A page they found nothing on, or one that is gone, is left
+	 * out.
+	 *
+	 * @param array<int, mixed> $ids
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function page_audits( array $ids ): array {
+		$out = array();
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+			$checks = $id > 0 && get_post( $id ) !== null ? \DX_UI\Design\Design_Status::checks( $id, true ) : null;
+			if ( null === $checks || $checks['found'] < 1 ) {
+				continue;
+			}
+			$out[] = array(
+				'id'     => $id,
+				'title'  => html_entity_decode( get_the_title( $id ), ENT_QUOTES, 'UTF-8' ),
+				'edit'   => (string) get_edit_post_link( $id, 'raw' ),
+				'view'   => (string) get_permalink( $id ),
+				'checks' => $checks,
+			);
+		}
+
+		return $out;
 	}
 
 	/**
@@ -748,7 +779,7 @@ final class Converter_Controller extends \WP_REST_Controller {
 			'footer' => (array) ( $owners['footer'] ?? array() ),
 		);
 		if ( $out['footer'] !== array() ) {
-			$out['footer']['held'] = \DX_UI\Chrome\Footer_Widgets::holders() !== array();
+			$out['footer']['held'] = \DX_UI\Chrome\Footer_Widgets::holders( null, 1 ) !== array();
 		}
 
 		return $out;
@@ -1270,6 +1301,13 @@ final class Converter_Controller extends \WP_REST_Controller {
 						(string) $unresolved[0]
 					)
 				);
+			}
+		}
+		// The skip link and the box under a fixed header open the page: the screen lists them with no piece of their own, and the save
+		// makes no pattern of them (Section_Library::opening_pieces()). Only the page's first pieces can be them, not a later chunk's.
+		if ( (int) ( $result['chunk']['index'] ?? 0 ) === 0 && is_array( $result['structures'] ?? null ) ) {
+			foreach ( array_keys( Section_Library::opening_pieces( $result['structures'] ) ) as $key ) {
+				$result['structures'][ $key ]['opens_page'] = true;
 			}
 		}
 		$logs[] = Logger::entry(
@@ -1795,6 +1833,10 @@ final class Converter_Controller extends \WP_REST_Controller {
 			if ( is_array( $created['chrome'] ?? null ) ) {
 				$payload['chrome'] = self::chrome_report( $created['chrome'], $chrome_mode );
 			}
+			// Which design is the site's brand after this import, and whether this one took it (Design_Theme_Json::claim()).
+			if ( is_array( $created['brand'] ?? null ) ) {
+				$payload['brand'] = $created['brand'];
+			}
 			if ( ! empty( $created['page_id'] ) ) {
 				$page_id         = (int) $created['page_id'];
 				$payload['page'] = array(
@@ -1828,6 +1870,8 @@ final class Converter_Controller extends \WP_REST_Controller {
 				$payload['audit'] = is_array( $created['audit'] ?? null )
 					? $created['audit']
 					: ( new Import_Audit() )->page( $page_id );
+				// And on the import's other pages, a page each, so a whole site's import does not say only what was found on its Home.
+				$payload['audits'] = self::page_audits( (array) ( $created['checked_pages'] ?? array() ) );
 				if ( is_array( $created['coverage'] ?? null ) ) {
 					$payload['coverage'] = $created['coverage'];
 				}

@@ -24,7 +24,8 @@ namespace DX_UI\Compiler;
  *     Motion_Runtime's state machine: triggers carry `dxui-toggle-<state>`,
  *     gated blocks `dxui-on-<state>[--value]`, and an element whose style or
  *     text depends on the state carries a class projection
- *     (`dxui-cls-<state>` + the classes to add per value) or a text map;
+ *     (`dxui-cls-<state>` + the classes to add per value) or a text map,
+ *     and one whose ARIA or label attributes do an attribute map;
  *   - scroll state and click-outside dismissal → declared on the root for
  *     the runtime, since no template attribute says so.
  *
@@ -46,6 +47,13 @@ final class Dc_Renderer {
 	 * so the rendered design does not carry them. Dropped here to match.
 	 */
 	private const BOOLEAN_ATTRS = array( 'required', 'multiple', 'disabled', 'checked', 'selected', 'readonly', 'autofocus', 'hidden', 'open', 'muted', 'loop', 'controls', 'autoplay', 'playsinline', 'novalidate', 'reversed', 'default', 'allowfullscreen' );
+
+	/**
+	 * The attributes that follow a state on the page (`data-dxui-attr-<state>`): what assistive technology reads of an element, and
+	 * its label. A progress bar's aria-valuenow, an option's aria-checked, a menu button's "Open menu" / "Close menu". Nothing that
+	 * holds a URL or a script: the runtimes set what the map says, and a map is not read by kses. The runtimes keep to the same list.
+	 */
+	public const STATE_ATTRS = '/^(?:aria-[a-z]+|role|title|alt|placeholder|tabindex)$/';
 
 	private Dc_Script $script;
 
@@ -69,6 +77,20 @@ final class Dc_Renderer {
 
 	/** @var array<int, string> */
 	private array $outside = array();
+
+	/** @var array<string, array{ref: string, size: string, round: string}> State keys that hold a size the page measures (Dc_Script::mount_effects()). */
+	private array $measure = array();
+
+	/** @var array<string, array<string, mixed>> The values a variant renders with when a measured size is one of the probes, by "variant:key:probe". */
+	private array $probe_vals = array();
+
+	/**
+	 * The sizes a measured state is given to see what follows it: a property that changes with them, in pixels on one straight
+	 * line through all of them, is one the runtime can work out from the size the browser measures. Small ones too, and odd: a
+	 * floor (`Math.max(hh, 150)`) or a fallback (`hh || 130`) bends the line where a real size falls, and probes above it all
+	 * would see a line.
+	 */
+	private const PROBES = array( 1, 37, 211, 509, 1499 );
 
 	private int $seq = 0;
 	private string $css = '';
@@ -181,7 +203,8 @@ final class Dc_Renderer {
 		$this->base_state = $state;
 		$this->scroll     = $effects['scroll'];
 		$this->outside    = $effects['outside'];
-		foreach ( $effects['open'] ?? array() as $open ) {
+		$this->measure    = $effects['measure'];
+		foreach ( $effects['open'] as $open ) {
 			$this->mount_attrs[] = array( 'selector' => (string) $open['selector'], 'attr' => (string) $open['attr'], 'done' => false );
 		}
 		foreach ( $effects['media'] as $key => $query ) {
@@ -353,10 +376,22 @@ final class Dc_Renderer {
 		$template = preg_replace( '/<helmet\b[^>]*>[\s\S]*?<\/helmet>/i', '', $template ) ?? $template;
 		$template = preg_replace( '/<!--\s*BUILD-MARKER\s*-->/', '', $template ) ?? $template;
 		// `<x-import …/>` self-closing custom elements would swallow siblings.
-		$template = preg_replace( '/<(x-import|dc-import)(\s[^>]*?)\/>/i', '<$1$2></$1>', $template ) ?? $template;
+		$template = preg_replace( '/<(x-import|dc-import)(' . self::ATTRS . ')\/>/i', '<$1$2></$1>', $template ) ?? $template;
 
 		return $template;
 	}
+
+	/** A tag's attributes, quoted values and all: a `>` in a value does not end the tag. */
+	private const ATTRS = '(?:[^>"\']|"[^"]*"|\'[^\']*\')*';
+
+	/**
+	 * How the runtime marks an attribute name it has to keep in camelCase. The browser has lowercased the names of a page it
+	 * opens by then, as the parser here does — `inkColor` reaches the part as `inkcolor` — so only a name written this way is one.
+	 */
+	private const CAMEL_ATTR = 'sc-camel-';
+
+	/** What of an import's `style` the runtime keeps, on the element it draws the part in: where the part stands, and its size. */
+	private const HOST_STYLE = array( 'position', 'left', 'right', 'top', 'bottom', 'inset', 'width', 'height', 'z-index', 'transform' );
 
 	/**
 	 * @param array<int, array<string, mixed>> $loop  Loop variables per variant: [variant][name] => value.
@@ -396,7 +431,7 @@ final class Dc_Renderer {
 				return '';
 			case 'x-import':
 			case 'dc-import':
-				return $this->render_import( $node, $tag );
+				return $this->render_import( $node, $tag, $loop, $primary, $gate );
 		}
 
 		return $this->render_element( $node, $tag, $loop, $primary, $gate );
@@ -406,19 +441,69 @@ final class Dc_Renderer {
 	 * An imported part, drawn where the import stands: its own template under its own logic (a part's state is its own), its
 	 * classes added to the page's, and the page-level states it declares (click outside, scroll) carried to the page's root.
 	 *
+	 * The part gets what the import gives it, as the runtime does: its attributes as props, worked out against the page — a
+	 * divider placed three times, each with its own colours — and its `style`'s place and size on the element it is drawn in.
+	 * What the import gives that differs on a phone is drawn twice, each copy on its own side of the breakpoint; what changes
+	 * with any other state is drawn as it first shows, and reported.
+	 *
+	 * In a branch a state shows, the part is drawn as it shows there, and the classes that show and hide the branch stand on
+	 * the element it is drawn in: a part has no element of its own to carry them.
+	 *
 	 * The page's first and last imports are its header and its footer — that is how a Claude Design site shares them — so
 	 * the part is drawn as that landmark, and the import makes the site's header and footer like a page that writes its own.
 	 * An import of a part the export does not hold is not drawn, and is reported, as before.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 * @param array<string, mixed>             $gate
+	 * @param array<int, string>               $marks Classes from an enclosing gated branch.
 	 */
-	private function render_import( \DOMElement $node, string $tag ): string {
+	private function render_import( \DOMElement $node, string $tag, array $loop, int $primary, array $gate, array $marks = array() ): string {
+		foreach ( $this->pending_marks as $pending ) {
+			$marks = array_merge( $marks, $pending );
+		}
 		$name = trim( (string) $node->getAttribute( 'name' ) );
+		if ( $name === '' ) {
+			$name = trim( (string) $node->getAttribute( 'component' ) );
+		}
 		$part = $this->components[ $name ] ?? null;
 		if ( ! is_array( $part ) || in_array( $name, $this->importing, true ) || count( $this->importing ) >= 8 ) {
 			$this->notes[] = 'unsupported <' . $tag . '>';
 
 			return '';
 		}
-		$sub = ( new self( new Dc_Script( (string) ( $part['script'] ?? '' ), is_array( $part['props'] ?? null ) ? $part['props'] : array() ) ) )
+
+		$given = $this->import_props( $node, $tag, $loop );
+		$sides = array( 0 => array(), 1 => array() );
+		foreach ( $given as $i => $props ) {
+			if ( ! isset( $gate['mobile'] ) || $this->variants[ $i ]['mobile'] === $gate['mobile'] ) {
+				$sides[ $this->variants[ $i ]['mobile'] ? 1 : 0 ][ $i ] = (string) wp_json_encode( self::fingerprint( $props ) );
+			}
+		}
+		$all = array_unique( array_merge( $sides[0], $sides[1] ) );
+		if ( count( $all ) > 1 && ! isset( $gate['mobile'] ) && count( array_unique( $sides[0] ) ) === 1 && count( array_unique( $sides[1] ) ) === 1 ) {
+			$html = $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[0] ) ], array_merge( $marks, array( 'dxui-dc-desktop' ) ) )
+				. $this->draw_part( $name, $part, $given[ (int) array_key_first( $sides[1] ) ], array_merge( $marks, array( 'dxui-dc-mobile' ) ) );
+		} else {
+			if ( count( $all ) > 1 ) {
+				$this->notes[] = '<' . $tag . ' name="' . $name . '"> props that change with state are drawn as they first show';
+			}
+			$html = $this->draw_part( $name, $part, $given[ $primary ], $marks );
+		}
+
+		return self::as_landmark( $html, self::landmark_of( $node ) );
+	}
+
+	/**
+	 * One drawing of a part, with these props, in the element the runtime draws it in when it has to stand somewhere or show
+	 * only on one side of the breakpoint or in one state.
+	 *
+	 * @param array{template?: string, script?: string, props?: mixed} $part
+	 * @param array{props: array<string, mixed>, style: string}       $given
+	 * @param array<int, string>                                       $classes
+	 */
+	private function draw_part( string $name, array $part, array $given, array $classes ): string {
+		$script = new Dc_Script( (string) ( $part['script'] ?? '' ), is_array( $part['props'] ?? null ) ? $part['props'] : array() );
+		$sub    = ( new self( $script->with_props( $given['props'] ) ) )
 			->with_components( $this->components, array_merge( $this->importing, array( $name ) ) )
 			->continue_from( $this->seq );
 		$out       = $sub->render( (string) ( $part['template'] ?? '' ) );
@@ -438,8 +523,70 @@ final class Dc_Renderer {
 				$this->scroll[ substr( $pair, 0, $at ) ] = (int) substr( $pair, $at + 1 );
 			}
 		}
+		$classes = array_values( array_unique( array_filter( array_map( 'trim', $classes ) ) ) );
+		if ( $given['style'] === '' && $classes === array() ) {
+			return $out['html'];
+		}
 
-		return self::as_landmark( $out['html'], self::landmark_of( $node ) );
+		return '<div' . ( $classes !== array() ? ' class="' . esc_attr( implode( ' ', $classes ) ) . '"' : '' ) . ( $given['style'] !== '' ? ' style="' . esc_attr( $given['style'] ) . '"' : '' ) . '>' . $out['html'] . '</div>';
+	}
+
+	/**
+	 * What an import gives its part under every variant, as the runtime reads it: every attribute but the part's name, its
+	 * `style` and the editor's hints, as a prop — its lowercased name, kebab case to camelCase, `{{ }}` worked out against the
+	 * page — the props of a `dc-props` object spread among them, and of `style` the place and size only. An `<x-import>` keeps
+	 * `aria-` and `data-` names as they are.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 * @return array<int, array{props: array<string, mixed>, style: string}>
+	 */
+	private function import_props( \DOMElement $node, string $tag, array $loop ): array {
+		$out = array();
+		foreach ( array_keys( $this->vals ) as $i ) {
+			$out[ $i ] = array( 'props' => array(), 'style' => '' );
+		}
+		foreach ( iterator_to_array( $node->attributes ) as $attr ) {
+			$key = strtolower( $attr->name );
+			if ( in_array( $key, array( 'name', 'component', 'sc-name', 'data-dc-tpl', 'hint-size' ), true ) || str_starts_with( $key, 'style-' ) ) {
+				continue;
+			}
+			$raw    = (string) $attr->value;
+			$values = str_contains( $raw, '{{' ) ? $this->attribute_values( $raw, $loop ) : array_fill_keys( array_keys( $out ), $raw );
+			if ( $key === 'style' ) {
+				foreach ( $values as $i => $v ) {
+					$css               = is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' );
+					$keep              = array_intersect_key( self::declarations( $css ), array_flip( self::HOST_STYLE ) );
+					$out[ $i ]['style'] = self::join_declarations( $keep );
+				}
+				continue;
+			}
+			if ( str_starts_with( $key, self::CAMEL_ATTR ) ) {
+				$key = substr( $key, strlen( self::CAMEL_ATTR ) );
+			}
+			if ( ! ( $tag === 'x-import' && ( str_starts_with( $key, 'aria-' ) || str_starts_with( $key, 'data-' ) ) ) ) {
+				$key = (string) preg_replace_callback( '/-([a-z])/', static fn( array $m ): string => strtoupper( $m[1] ), $key );
+			}
+			foreach ( $values as $i => $v ) {
+				if ( $key === 'dcProps' ) {
+					if ( is_array( $v ) ) {
+						$out[ $i ]['props'] = array_merge( $out[ $i ]['props'], $v );
+					}
+					continue;
+				}
+				$out[ $i ]['props'][ $key ] = $v;
+			}
+		}
+
+		return $out;
+	}
+
+	/** A value to compare props by: a function, an element or any other object by its kind, as it cannot be compared further. */
+	private static function fingerprint( mixed $value ): mixed {
+		if ( is_array( $value ) ) {
+			return array_map( array( self::class, 'fingerprint' ), $value );
+		}
+
+		return is_object( $value ) ? get_class( $value ) : $value;
 	}
 
 	/**
@@ -738,6 +885,12 @@ final class Dc_Renderer {
 				// Shown now, hidden for these values → the block is "off" for them.
 				if ( $kind === 'bool' ) {
 					$marks[] = $this->base_state_bool( $key, $sub_primary ) ? 'dxui-on-' . $key : 'dxui-off-' . $key;
+				} elseif ( null === $this->variants[ $sub_primary ]['key'] && count( $on_values ) < $this->other_values( $key, $sub_primary ) && array_filter( $on_values, static fn( $v ): bool => $v === null || is_bool( $v ) ) === array() ) {
+					// Shown at the primary value and at others too, hidden for these values only: off for each of them, so it stays
+					// for every other value — `showNext: step < 4` is on steps 1, 2 and 3, not on step 1 alone.
+					foreach ( $on_values as $v ) {
+						$marks[] = 'dxui-off-' . $key . '--' . self::slug( $v );
+					}
 				} else {
 					// Shown at the primary value, so gate on it.
 					$pv      = $this->variants[ $sub_primary ]['state'][ $key ] ?? null;
@@ -765,6 +918,19 @@ final class Dc_Renderer {
 		}
 
 		return $this->render_children_marked( $el, $loop, $sub_primary, $sub_gate, $marks );
+	}
+
+	/** How many values other than the primary one a state takes in the variants of the primary's viewport. */
+	private function other_values( string $key, int $primary ): int {
+		$mobile = $this->variants[ $primary ]['mobile'];
+		$count  = 0;
+		foreach ( $this->variants as $variant ) {
+			if ( $variant['key'] === $key && $variant['mobile'] === $mobile ) {
+				++$count;
+			}
+		}
+
+		return $count;
 	}
 
 	private function base_state_bool( string $key, int $primary ): bool {
@@ -803,6 +969,10 @@ final class Dc_Renderer {
 				if ( $tag === 'sc-if' || $tag === 'sc-for' ) {
 					// Marks fall through a nested directive onto ITS element children.
 					$out .= $this->with_pending_marks( $marks, fn() => $this->render_node( $child, $loop, $primary, $gate ) );
+					continue;
+				}
+				if ( $tag === 'dc-import' || $tag === 'x-import' ) {
+					$out .= $this->render_import( $child, $tag, $loop, $primary, $gate, $marks );
 					continue;
 				}
 				$out .= $this->render_element( $child, $tag, $loop, $primary, $gate, $marks );
@@ -881,6 +1051,7 @@ final class Dc_Renderer {
 		$this_id    = 0;
 		$style_base = '';
 		$css_vars   = array();
+		$followed   = array();
 
 		foreach ( iterator_to_array( $el->attributes ) as $attr ) {
 			if ( ! $attr instanceof \DOMAttr ) {
@@ -898,6 +1069,15 @@ final class Dc_Renderer {
 			}
 			if ( str_starts_with( $name, 'on' ) && strlen( $name ) > 2 ) {
 				$this->wire_handler( $name, $value, $loop, $primary, $classes, $data, $attrs );
+				continue;
+			}
+			// A ref is React's handle on the element, never an attribute of it. The element of a ref a size is measured of says so,
+			// for the runtime: `data-dxui-measured="hh:offsetHeight"`.
+			if ( $name === 'ref' ) {
+				$measured = $this->measured_of( $value, $loop, $primary );
+				if ( $measured !== '' ) {
+					$data['data-dxui-measured'] = trim( ( $data['data-dxui-measured'] ?? '' ) . ' ' . $measured );
+				}
 				continue;
 			}
 			if ( ! str_contains( $value, '{{' ) ) {
@@ -920,11 +1100,18 @@ final class Dc_Renderer {
 			if ( $name === 'style' ) {
 				$this_id = $this_id ?: ++$this->seq;
 				$style_base = $this->project_style( $values, $primary, $this_id, $gate, $classes, $data );
+				$follows    = $this->measure !== array() ? $this->follows_measure( $value, $loop, $primary ) : '';
+				if ( $follows !== '' ) {
+					$data['data-dxui-measure'] = $follows;
+				}
 				continue;
 			}
 			if ( $name === 'class' ) {
 				$classes = array_merge( $classes, preg_split( '/\s+/', trim( Dc_Js::to_string( $values[ $primary ] ) ) ) ?: array() );
 				continue;
+			}
+			if ( preg_match( self::STATE_ATTRS, $name ) === 1 ) {
+				$followed[ $name ] = $values;
 			}
 			$v = $values[ $primary ];
 			if ( ( $name === 'value' || $name === 'checked' ) && $v === null ) {
@@ -956,7 +1143,14 @@ final class Dc_Renderer {
 		}
 
 		$classes = array_values( array_unique( array_filter( array_map( 'trim', $classes ) ) ) );
-		$html    = '<' . $tag;
+		// A trigger's aria-expanded and aria-selected are the runtime's: it sets them from the trigger's own mark.
+		if ( self::has_prefix( $classes, 'dxui-toggle-' ) ) {
+			unset( $followed['aria-expanded'], $followed['aria-selected'] );
+		}
+		foreach ( $this->attr_maps( $followed, $primary ) as $key => $map ) {
+			$data[ 'data-dxui-attr-' . $key ] = (string) wp_json_encode( $map );
+		}
+		$html = '<' . $tag;
 		if ( $classes !== array() ) {
 			$html .= ' class="' . esc_attr( implode( ' ', $classes ) ) . '"';
 		}
@@ -976,6 +1170,123 @@ final class Dc_Renderer {
 		$html .= $this->render_children( $el, $loop, $primary, $gate );
 
 		return $html . '</' . $tag . '>';
+	}
+
+	/**
+	 * The sizes measured of the element a `ref` attribute names, as `key:size` pairs: `hh:offsetHeight` for the header whose
+	 * height `hh` holds, `hh:rectHeight:ceil` for one the design rounds up. '' for a ref nothing is measured of.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 */
+	private function measured_of( string $raw, array $loop, int $primary ): string {
+		if ( $this->measure === array() || ! str_contains( $raw, '{{' ) ) {
+			return '';
+		}
+		$ref  = $this->attribute_values( $raw, $loop )[ $primary ] ?? null;
+		$name = is_array( $ref ) ? (string) ( $ref[ Dc_Script::REF ] ?? '' ) : '';
+		$out  = array();
+		foreach ( $this->measure as $key => $m ) {
+			if ( $name !== '' && $m['ref'] === $name ) {
+				$out[] = $key . ':' . $m['size'] . ( $m['round'] !== '' ? ':' . $m['round'] : '' );
+			}
+		}
+
+		return implode( ' ', $out );
+	}
+
+	/**
+	 * The properties of a style that follow a size the page measures, for the runtime to work out from the size it measures:
+	 * `height:hh:1:0` is a height of 1 × hh + 0 pixels, the spacer under a fixed header (`height: {{ headerH }}`, headerH
+	 * `(hh || 130) + 'px'`). The style is rendered with the measured key at each of the probes; a property that changes with
+	 * it in pixels on a straight line follows it. One that changes any other way cannot be followed, is drawn as it first
+	 * renders, and is noted.
+	 *
+	 * @param array<int, array<string, mixed>> $loop
+	 */
+	private function follows_measure( string $raw, array $loop, int $primary ): string {
+		$tokens = array();
+		foreach ( $this->measure as $key => $m ) {
+			$decls = array();
+			foreach ( self::PROBES as $probe ) {
+				$vals = $this->probe_vals( $primary, $key, $probe );
+				$v    = preg_match( '/^\s*\{\{([\s\S]+?)\}\}\s*$/', $raw, $whole ) === 1
+					? $this->resolve( $whole[1], $vals, $loop[ $primary ] ?? array() )
+					: $this->joined( $raw, $vals, $loop[ $primary ] ?? array() );
+				$decls[ $probe ] = self::declarations( is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' ) );
+			}
+			$props = array_unique( array_merge( ...array_values( array_map( 'array_keys', $decls ) ) ) );
+			foreach ( $props as $prop ) {
+				$px = array();
+				foreach ( self::PROBES as $probe ) {
+					$px[ $probe ] = $decls[ $probe ][ $prop ] ?? null;
+				}
+				if ( count( array_unique( array_map( 'strval', $px ) ) ) === 1 ) {
+					continue;
+				}
+				foreach ( $px as $probe => $text ) {
+					if ( ! is_string( $text ) || preg_match( '/^(-?(?:\d+\.?\d*|\.\d+))px$/', trim( $text ), $num ) !== 1 ) {
+						$px = null;
+						break;
+					}
+					$px[ $probe ] = (float) $num[1];
+				}
+				$lo = self::PROBES[0];
+				$hi = self::PROBES[ count( self::PROBES ) - 1 ];
+				$a  = is_array( $px ) ? ( $px[ $hi ] - $px[ $lo ] ) / ( $hi - $lo ) : 0.0;
+				$b  = is_array( $px ) ? $px[ $lo ] - $a * $lo : 0.0;
+				$on = is_array( $px ) && array_filter( $px, static fn( float $v, int $probe ): bool => abs( $a * $probe + $b - $v ) > 0.01, ARRAY_FILTER_USE_BOTH ) === array();
+				if ( ! $on ) {
+					$this->notes[] = 'style ' . $prop . ' follows a size the page measures (' . $key . ') in a way the page cannot follow: drawn as it first renders';
+					continue;
+				}
+				$tokens[] = $prop . ':' . $key . ':' . self::number( $a ) . ':' . self::number( $b );
+			}
+		}
+
+		return implode( ' ', $tokens );
+	}
+
+	/**
+	 * What a variant renders with when the measured key holds a probe.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function probe_vals( int $variant, string $key, int $probe ): array {
+		$id = $variant . ':' . $key . ':' . $probe;
+		if ( ! isset( $this->probe_vals[ $id ] ) ) {
+			$state                   = $this->variants[ $variant ]['state'] ?? $this->base_state;
+			$state[ $key ]           = $probe;
+			$this->probe_vals[ $id ] = $this->script->render_vals( $state );
+		}
+
+		return $this->probe_vals[ $id ];
+	}
+
+	/**
+	 * A mixed attribute (`height:{{ headerH }}`) as one string, for one set of values.
+	 *
+	 * @param array<string, mixed> $vals
+	 * @param array<string, mixed> $loop
+	 */
+	private function joined( string $raw, array $vals, array $loop ): string {
+		$s = '';
+		foreach ( preg_split( '/\{\{([\s\S]+?)\}\}/', $raw, -1, PREG_SPLIT_DELIM_CAPTURE ) ?: array( $raw ) as $k => $part ) {
+			if ( $k % 2 === 1 ) {
+				$v  = $this->resolve( $part, $vals, $loop );
+				$s .= $v === null ? '' : Dc_Js::to_string( $v );
+			} else {
+				$s .= $part;
+			}
+		}
+
+		return $s;
+	}
+
+	/** A number as short as it is exact: 1, 0.5, -12. */
+	private static function number( float $n ): string {
+		$r = round( $n, 4 );
+
+		return (string) ( floor( $r ) === $r ? (int) $r : $r );
 	}
 
 	/**
@@ -1125,7 +1436,8 @@ final class Dc_Renderer {
 	private function project_style( array $values, int $primary, int $id, array $gate, array &$classes, array &$data ): string {
 		$decls = array();
 		foreach ( $values as $i => $v ) {
-			$decls[ $i ] = self::declarations( Dc_Js::to_string( $v ?? '' ) );
+			// `style="{{ svgStyle }}"` with an object, as React takes it.
+			$decls[ $i ] = self::declarations( is_array( $v ) ? Dc_Js_Element::style_object( $v ) : Dc_Js::to_string( $v ?? '' ) );
 		}
 		$base = $decls[ $primary ];
 		$pm   = $this->variants[ $primary ]['mobile'];
@@ -1256,9 +1568,57 @@ final class Dc_Renderer {
 		}
 		$hover = in_array( $event, array( 'onmouseenter', 'onmouseover', 'onpointerenter', 'onfocus' ), true ) ? 'enter'
 			: ( in_array( $event, array( 'onmouseleave', 'onmouseout', 'onpointerleave', 'onblur' ), true ) ? 'leave' : '' );
-		if ( $event !== 'onclick' && $hover === '' ) {
-			return; // onChange / onInput / onSubmit: form state, no layout.
+		if ( $event === 'onsubmit' ) {
+			$this->wire_submit( $fn, $data );
+			return;
 		}
+		if ( $event !== 'onclick' && $hover === '' ) {
+			return; // onChange / onInput: form state, no layout.
+		}
+		$this->wire_patches( $fn, $hover, $classes, $data, $attrs );
+	}
+
+	/**
+	 * `<form onSubmit="{{ onSubmit }}">` whose handler stops the browser's own submit and moves the state — a form in steps, its
+	 * Continue a submit button: `(e) => { e.preventDefault(); this.setState({ step: Math.min(4, step + 1) }) }`. Without this the
+	 * button sent the form, the page reloaded, and the second step was never seen. The form is marked as a click trigger would be,
+	 * under names of its own (data-dxui-submit holds the trigger's classes, data-dxui-submit-step its data-dxui-step, …): a
+	 * `dxui-toggle-` class on the form would make every click inside it a trigger. The runtime moves the state when the form is
+	 * submitted, and stops the submit. A handler that lets the browser submit is left to it.
+	 *
+	 * @param array<string, string> $data
+	 */
+	private function wire_submit( Dc_Js_Fn $fn, array &$data ): void {
+		if ( ! $this->script->prevents_default( $fn ) ) {
+			return;
+		}
+		// The state's starting value is told by a trigger in the form (or by the step shown), not by the form.
+		$seeded  = $this->init_done;
+		$classes = array();
+		$marks   = array();
+		$attrs   = array();
+		$this->wire_patches( $fn, '', $classes, $marks, $attrs );
+		$this->init_done = $seeded;
+		$toggles         = array_values( array_filter( $classes, static fn( string $c ): bool => str_starts_with( $c, 'dxui-toggle-' ) ) );
+		if ( $toggles === array() ) {
+			return;
+		}
+		$data['data-dxui-submit'] = implode( ' ', $toggles );
+		foreach ( array( 'step', 'clamp', 'set', 'mode' ) as $name ) {
+			if ( isset( $marks[ 'data-dxui-' . $name ] ) ) {
+				$data[ 'data-dxui-submit-' . $name ] = $marks[ 'data-dxui-' . $name ];
+			}
+		}
+	}
+
+	/**
+	 * The markers a handler's state changes ask for, on the element that runs it.
+	 *
+	 * @param array<int, string>    $classes
+	 * @param array<string, string> $data
+	 * @param array<string, string> $attrs
+	 */
+	private function wire_patches( Dc_Js_Fn $fn, string $hover, array &$classes, array &$data, array &$attrs ): void {
 		$patches = $this->script->patches( $fn );
 		foreach ( $patches as $key => $descriptors ) {
 			if ( ! array_key_exists( $key, $this->base_state ) || is_array( $this->base_state[ $key ] ) ) {
@@ -1365,6 +1725,25 @@ final class Dc_Renderer {
 		$text = $node->nodeValue ?? '';
 		$parent = $node->parentNode instanceof \DOMElement ? strtolower( $node->parentNode->tagName ) : '';
 		$plain  = in_array( $parent, self::TEXT_ONLY, true );
+		/*
+		 * A <style> or <script> is read by the browser as written, entities
+		 * and all: escaped, `.a > .b` became `.a &gt; .b`, which matches
+		 * nothing, and a JSON-LD script stopped being JSON. Its text and the
+		 * values put in it are written as they are (Jsx_Compiler::raw_text()).
+		 */
+		if ( $parent === 'style' || $parent === 'script' ) {
+			$raw = preg_replace_callback(
+				'/\{\{([\s\S]+?)\}\}/',
+				function ( array $m ) use ( $loop, $primary ): string {
+					$v = $this->evaluate_all( $m[1], $loop )[ $primary ];
+
+					return $v === null || is_bool( $v ) || $v instanceof Dc_Js_Element || is_array( $v ) ? '' : Dc_Js::to_string( $v );
+				},
+				$text
+			);
+
+			return Jsx_Compiler::raw_text( (string) $raw );
+		}
 		if ( ! str_contains( $text, '{{' ) ) {
 			// The runtime drops whitespace-only text that has no space character.
 			if ( trim( $text ) === '' && ! str_contains( $text, ' ' ) ) {
@@ -1406,18 +1785,23 @@ final class Dc_Renderer {
 	 * @param array<int, mixed> $values
 	 */
 	private function text_span( string $text, array $values, int $primary ): string {
-		$maps = array();
-		$pm   = $this->variants[ $primary ]['mobile'];
+		// Every reading of a state whose words change, those equal to the first too: "Continue" at step 2 is what step 3's "Send
+		// my request" goes back to.
+		$maps    = array();
+		$changes = array();
+		$pm      = $this->variants[ $primary ]['mobile'];
 		foreach ( $values as $i => $v ) {
 			$variant = $this->variants[ $i ];
 			if ( $variant['key'] === null || $variant['mobile'] !== $pm ) {
 				continue;
 			}
 			$s = $v === null || is_bool( $v ) ? '' : Dc_Js::to_string( $v );
+			$maps[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
 			if ( $s !== $text ) {
-				$maps[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
+				$changes[ $variant['key'] ] = true;
 			}
 		}
+		$maps  = array_intersect_key( $maps, $changes );
 		$attrs = '';
 		foreach ( $maps as $key => $map ) {
 			$map[ self::machine_key( $this->base_state[ $key ] ?? null ) ] = $text;
@@ -1427,7 +1811,52 @@ final class Dc_Renderer {
 		return '<span class="sc-interp"' . $attrs . '>' . esc_html( $text ) . '</span>';
 	}
 
-	/** How the runtime's machine spells a state value as a map key. */
+	/**
+	 * The attributes of an element that change with a state, by state: `{"aria-valuenow": {"1": "23", "2": "56"}}`, every reading
+	 * keyed by the value as the machine spells it, as a text map is (text_span()). An attribute the design leaves out at a value
+	 * (null, false) is null there; one it sets bare (true) is ''. Only a state that changes some attribute of the element has one.
+	 *
+	 * @param array<string, array<int, mixed>> $followed attribute name → its value in each variant
+	 * @return array<string, array<string, array<string, ?string>>>
+	 */
+	private function attr_maps( array $followed, int $primary ): array {
+		$spell = static function ( mixed $v ): ?string {
+			if ( $v === null || $v === false ) {
+				return null;
+			}
+
+			return $v === true ? '' : Dc_Js::to_string( $v );
+		};
+		$pm    = $this->variants[ $primary ]['mobile'];
+		$maps  = array();
+		foreach ( $followed as $name => $values ) {
+			$now     = $spell( $values[ $primary ] ?? null );
+			$by      = array();
+			$changes = array();
+			foreach ( $values as $i => $v ) {
+				$variant = $this->variants[ $i ];
+				if ( $variant['key'] === null || $variant['mobile'] !== $pm ) {
+					continue;
+				}
+				$s = $spell( $v );
+				$by[ $variant['key'] ][ self::machine_key( $variant['value'] ) ] = $s;
+				if ( $s !== $now ) {
+					$changes[ $variant['key'] ] = true;
+				}
+			}
+			foreach ( array_intersect_key( $by, $changes ) as $key => $map ) {
+				$map[ self::machine_key( $this->base_state[ $key ] ?? null ) ] = $now;
+				$maps[ $key ][ $name ] = $map;
+			}
+		}
+
+		return $maps;
+	}
+
+	/**
+	 * How the runtime's machine spells a state value as a map key. A word it takes from the trigger's class, as slug() wrote it
+	 * there: "Water damage" is `help--Waterdamage`, so the machine holds "Waterdamage".
+	 */
 	private static function machine_key( mixed $value ): string {
 		if ( $value === null || ( is_int( $value ) && $value < 0 ) ) {
 			return 'null';
@@ -1436,6 +1865,6 @@ final class Dc_Renderer {
 			return $value ? 'true' : 'false';
 		}
 
-		return Dc_Js::to_string( $value );
+		return is_string( $value ) ? self::slug( $value ) : Dc_Js::to_string( $value );
 	}
 }

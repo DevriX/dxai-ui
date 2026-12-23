@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DX_UI\Connectors;
 
+use DX_UI\Compiler\Css_Scoper;
 use DX_UI\Media\Asset_Harvester;
 
 final class Generated_Design_Connector {
@@ -146,12 +147,10 @@ final class Generated_Design_Connector {
 			if ( ! preg_match( '/\.(?:dc\.)?html?$/i', $norm ) ) {
 				continue;
 			}
-			if ( preg_match_all( '/<style\b[^>]*>([\s\S]*?)<\/style>/i', $code, $m ) ) {
-				foreach ( $m[1] as $css ) {
-					$css = trim( (string) $css );
-					if ( $css !== '' ) {
-						$chunks[] = $css;
-					}
+			foreach ( Css_Scoper::style_elements( $code ) as $css ) {
+				$css = trim( $css );
+				if ( $css !== '' ) {
+					$chunks[] = $css;
 				}
 			}
 			if ( preg_match_all( '/<link\b[^>]*rel=["\']stylesheet["\'][^>]*>/i', $code, $links ) ) {

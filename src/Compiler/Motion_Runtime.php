@@ -31,6 +31,9 @@ final class Motion_Runtime {
 	/** Stored scripts per admin page load (maybe_refresh_stored()). */
 	private const REFRESH_BATCH = 25;
 
+	/** Seconds before a pass that could not write every script starts over (maybe_refresh_stored()). */
+	private const RETRY_AFTER = 3600;
+
 	/**
 	 * The runtime as a page's script carries it: marked, so a stored copy can
 	 * be brought up to date without a re-import (refresh()).
@@ -112,25 +115,54 @@ final class Motion_Runtime {
 		}
 	}
 
-	/** One batch of the refresh, when this runtime version has not been through every stored script yet. */
+	/**
+	 * One batch of the refresh, when this runtime version has not been
+	 * through every stored script yet, or has been but could not write them
+	 * all and its hour of waiting is over.
+	 */
 	public static function maybe_refresh_stored(): void {
 		if ( wp_doing_ajax() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$state = get_option( self::REFRESH_OPTION );
-		if ( is_array( $state ) && ( $state['version'] ?? '' ) === self::version() && ! empty( $state['done'] ) ) {
+		$same  = is_array( $state ) && ( $state['version'] ?? '' ) === self::version();
+		if ( $same && ( ! empty( $state['done'] ) || (int) ( $state['retry_at'] ?? 0 ) > time() ) ) {
 			return;
 		}
-		$after = is_array( $state ) && ( $state['version'] ?? '' ) === self::version() ? (string) ( $state['after'] ?? '' ) : '';
-		$batch = self::refresh_stored( self::REFRESH_BATCH, $after );
-		update_option(
-			self::REFRESH_OPTION,
-			array(
-				'version' => self::version(),
-				'after'   => $batch['last'],
-				'done'    => $batch['done'],
-			),
-			false
+		$after  = $same ? (string) ( $state['after'] ?? '' ) : '';
+		$failed = $after !== '' ? (int) ( $state['failed'] ?? 0 ) : 0;
+		$batch  = self::refresh_stored( self::REFRESH_BATCH, $after );
+		update_option( self::REFRESH_OPTION, self::pass_state( $batch['done'], $batch['last'], $failed + $batch['failed'] ), false );
+	}
+
+	/**
+	 * The refresh's progress, as REFRESH_OPTION keeps it.
+	 *
+	 * A pass is done only when every script it looked at holds the current
+	 * runtime. One the site cannot write — a file the web server does not own,
+	 * written by WP-CLI as another user — used to end the pass as done all the
+	 * same, so the page kept its old runtime, and the fixes in the new one,
+	 * for good. Such a pass starts over after RETRY_AFTER, and its count of
+	 * scripts not written is kept.
+	 *
+	 * @return array{version:string, after:string, done:bool, failed:int, retry_at?:int}
+	 */
+	private static function pass_state( bool $through, string $last, int $failed ): array {
+		if ( $through && $failed > 0 ) {
+			return array(
+				'version'  => self::version(),
+				'after'    => '',
+				'done'     => false,
+				'failed'   => $failed,
+				'retry_at' => time() + self::RETRY_AFTER,
+			);
+		}
+
+		return array(
+			'version' => self::version(),
+			'after'   => $last,
+			'done'    => $through,
+			'failed'  => $failed,
 		);
 	}
 
@@ -149,16 +181,12 @@ final class Motion_Runtime {
 				$total[ $key ] += $batch[ $key ];
 			}
 		} while ( ! $batch['done'] );
-		update_option(
-			self::REFRESH_OPTION,
-			array(
-				'version' => self::version(),
-				'after'   => '',
-				'done'    => true,
-			),
-			false
-		);
-		\WP_CLI::success( sprintf( 'runtime %s: %d script(s) looked at, %d refreshed, %d could not be written.', self::version(), $total['looked'], $total['refreshed'], $total['failed'] ) );
+		update_option( self::REFRESH_OPTION, self::pass_state( true, '', $total['failed'] ), false );
+		$summary = sprintf( 'runtime %s: %d script(s) looked at, %d refreshed, %d could not be read or written.', self::version(), $total['looked'], $total['refreshed'], $total['failed'] );
+		if ( $total['failed'] > 0 ) {
+			\WP_CLI::error( $summary . ' Check that the user running this can write the files in uploads/dx-ui; the admin tries them again in an hour.' );
+		}
+		\WP_CLI::success( $summary );
 	}
 
 	/**
@@ -166,7 +194,7 @@ final class Motion_Runtime {
 	 * name sorts after $after. A script is rewritten only when refresh()
 	 * changes it; the page enqueues it versioned by the file's mtime
 	 * (Upload_Paths::version()), so visitors get the new copy on their next
-	 * load.
+	 * load. A script that cannot be read, or rewritten, counts as failed.
 	 *
 	 * @param string $dir Where the scripts are; the uploads' dx-ui folder when ''.
 	 * @return array{looked:int, refreshed:int, failed:int, last:string, done:bool}
@@ -203,8 +231,10 @@ final class Motion_Runtime {
 			++$out['looked'];
 			$out['last'] = $name;
 			$path        = trailingslashit( $dir ) . $name;
-			$js          = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			// A script that cannot be read may hold an old runtime: it counts as not written.
+			$js = is_readable( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 			if ( ! is_string( $js ) ) {
+				++$out['failed'];
 				continue;
 			}
 			$fresh = self::refresh( $js );
@@ -213,7 +243,7 @@ final class Motion_Runtime {
 			}
 			// As Tailwind_Purger::persist_js() writes it.
 			$fresh = preg_replace( '#</script#i', '<\\/script', $fresh ) ?? $fresh;
-			if ( false === file_put_contents( $path, $fresh ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			if ( ! is_writable( $path ) || false === file_put_contents( $path, $fresh ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 				++$out['failed'];
 				continue;
 			}
@@ -370,12 +400,35 @@ final class Motion_Runtime {
 		}
 		el.insertBefore(document.createTextNode(text), el.firstChild || null);
 	};
+	/*
+	 * A count as the design writes it: data-prefix and data-suffix around it,
+	 * data-decimals digits (else the digits data-countup has, so 4.9 does not
+	 * end as 5), grouped by data-separator when the design names one, else as
+	 * the visitor's locale groups it.
+	 */
+	var countText = function (el, n) {
+		var raw = el.getAttribute("data-countup") || el.getAttribute("data-to") || "0";
+		var given = el.getAttribute("data-decimals");
+		var digits = given !== null ? parseInt(given, 10) : ((raw.split(".")[1] || "").length);
+		var decimals = Math.min(10, Math.max(0, digits || 0));
+		var sep = el.getAttribute("data-separator");
+		var text;
+		if (sep !== null) {
+			var parts = n.toFixed(decimals).split(".");
+			parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+			text = parts.join(".");
+		} else if (decimals === 0) {
+			text = Math.round(n).toLocaleString();
+		} else {
+			text = n.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+		}
+		return (el.getAttribute("data-prefix") || "") + text + (el.getAttribute("data-suffix") || "");
+	};
 	root.querySelectorAll("[data-countup], .rv-num[data-to]").forEach(function (el) {
 		var value = parseFloat(el.getAttribute("data-countup") || el.getAttribute("data-to") || "0");
-		var suffix = el.getAttribute("data-suffix") || "";
 		var duration = parseInt(el.getAttribute("data-duration") || "900", 10);
 		if (reduce || !("IntersectionObserver" in window)) {
-			setCount(el, Math.round(value).toLocaleString() + suffix);
+			setCount(el, countText(el, value));
 			return;
 		}
 		var ran = false;
@@ -390,7 +443,7 @@ final class Motion_Runtime {
 				var tick = function (t) {
 					var p = Math.min(1, (t - start) / duration);
 					var eased = 1 - Math.pow(1 - p, 3);
-					setCount(el, Math.round(value * eased).toLocaleString() + suffix);
+					setCount(el, countText(el, value * eased));
 					if (p < 1) {
 						requestAnimationFrame(tick);
 					}
@@ -667,7 +720,10 @@ final class Motion_Runtime {
 	 *   trigger  class dxui-toggle-<state>[--<value>], plus data-dxui-step for
 	 *            a relative move, data-dxui-set for a literal assignment
 	 *            (`setOpen(null)`), data-dxui-mode="toggle" to collapse when
-	 *            already on, data-dxui-init for the authored starting value
+	 *            already on, data-dxui-init for the authored starting value;
+	 *            on a form, data-dxui-submit (the trigger's classes) and
+	 *            data-dxui-submit-step / -clamp / -set / -mode: moved when it
+	 *            is submitted
 	 *   target   class dxui-cls-<state>[--<value>], with data-dxui-on and
 	 *            data-dxui-off naming the classes the DESIGN's own stylesheet
 	 *            selects on — read out of its conditional class expressions,
@@ -687,10 +743,11 @@ final class Motion_Runtime {
 	}
 	// State names are JavaScript identifiers and so never contain "-"; a value
 	// can (`open--how-we-help`), so the split is at the FIRST "--".
-	function marks(el, kind) {
+	// The marks of one kind in an element's classes, or in the class list given (a form's data-dxui-submit).
+	function marks(el, kind, list) {
 		var prefix = "dxui-" + kind + "-";
 		var out = [];
-		tokens(classText(el)).forEach(function (c) {
+		tokens(list === undefined ? classText(el) : list).forEach(function (c) {
 			if (c.indexOf(prefix) !== 0) { return; }
 			var flag = c.slice(prefix.length);
 			var cut = flag.indexOf("--");
@@ -784,8 +841,9 @@ final class Motion_Runtime {
 				machine[mark.state] = mark.value === null ? true : mark.value;
 			});
 			marks(el, "off").forEach(function (mark) {
-				if (mark.state in machine || !shown) { return; }
-				machine[mark.state] = mark.value === null ? false : null;
+				// Shown though off for a value (dxui-off-step--4) says only that the state is not that value.
+				if (mark.state in machine || !shown || mark.value !== null) { return; }
+				machine[mark.state] = false;
 			});
 		});
 		projections.forEach(function (p) {
@@ -906,6 +964,23 @@ final class Motion_Runtime {
 				if (Object.prototype.hasOwnProperty.call(map, key)) { el.textContent = map[key]; }
 			});
 			/*
+			 * And the attributes that change with it — a progress bar's
+			 * aria-valuenow, an option's aria-checked, "Open menu" / "Close
+			 * menu" — mapped the same way; null leaves one out. Only the
+			 * attributes the compiler maps (Dc_Renderer::STATE_ATTRS).
+			 */
+			root.querySelectorAll("[data-dxui-attr-" + state + "]").forEach(function (el) {
+				var map;
+				try { map = JSON.parse(el.getAttribute("data-dxui-attr-" + state) || "{}"); } catch (e) { return; }
+				var current = machine[state];
+				var key = current === null || current === undefined ? "null" : String(current);
+				Object.keys(map || {}).forEach(function (name) {
+					var by = map[name];
+					if (!/^(?:aria-[a-z]+|role|title|alt|placeholder|tabindex)$/.test(name) || !by || typeof by !== "object" || !Object.prototype.hasOwnProperty.call(by, key)) { return; }
+					if (by[key] === null) { el.removeAttribute(name); } else { el.setAttribute(name, String(by[key])); }
+				});
+			});
+			/*
 			 * And anything derived from this state. One level: a derivation's
 			 * members are plain states, so projecting the derived name here
 			 * cannot come back round to this one.
@@ -919,13 +994,16 @@ final class Motion_Runtime {
 			});
 		};
 
-		var fire = function (el) {
+		// A click's trigger reads its marks from its classes and its data-dxui-*; a form's submit (`<form onSubmit>`) from its
+		// data-dxui-submit and data-dxui-submit-*.
+		var fire = function (el, submit) {
+			var attr = submit ? "data-dxui-submit-" : "data-dxui-";
 			var acted = false;
-			marks(el, "toggle").forEach(function (mark) {
+			marks(el, "toggle", submit ? el.getAttribute("data-dxui-submit") || "" : undefined).forEach(function (mark) {
 				if (!(mark.state in machine)) { return; }
-				var step = parseInt(el.getAttribute("data-dxui-step") || "0", 10);
-				var set = el.getAttribute("data-dxui-set");
-				var mode = el.getAttribute("data-dxui-mode");
+				var step = parseInt(el.getAttribute(attr + "step") || "0", 10);
+				var set = el.getAttribute(attr + "set");
+				var mode = el.getAttribute(attr + "mode");
 				var current = machine[mark.state];
 				if (step) {
 					// `go(i - 1)` on a carousel rail: the value is only right
@@ -937,7 +1015,7 @@ final class Motion_Runtime {
 					if (at < 0) { at = 0; }
 					var next = at + step;
 					// `Math.min(3, step + 1)` stops at the end; a carousel wraps.
-					if (el.hasAttribute("data-dxui-clamp")) {
+					if (el.hasAttribute(attr + "clamp")) {
 						next = Math.max(0, Math.min(values.length - 1, next));
 					} else {
 						next = ((next % values.length) + values.length) % values.length;
@@ -981,6 +1059,16 @@ final class Motion_Runtime {
 			var href = el.tagName === "A" ? el.getAttribute("href") : "";
 			var navigates = !!href && href !== "#";
 			if (fire(el) && !navigates) { event.preventDefault(); }
+		});
+		/*
+		 * A form whose onSubmit moves the state and stops the browser's submit — a form in steps, its Continue a submit button
+		 * (Enter in a field submits it too). Without this the form was sent and the page reloaded on the first step.
+		 */
+		root.addEventListener("submit", function (event) {
+			var form = event.target;
+			if (!form || !form.hasAttribute || !form.hasAttribute("data-dxui-submit") || !root.contains(form)) { return; }
+			event.preventDefault();
+			fire(form, true);
 		});
 		/*
 		 * Hover is a direction, not a toggle.
@@ -1123,6 +1211,71 @@ final class Motion_Runtime {
 				});
 			});
 		}
+	}
+	/*
+	 * A size the page measures of one of its elements, which another follows: the design's ResizeObserver that put a fixed
+	 * header's height in its state, and the box under the header that takes it so the page starts below it. The element says
+	 * what is measured of it, `data-dxui-measured="hh:offsetHeight"`; what follows it says how, `data-dxui-measure=
+	 * "height:hh:1:0"` (a height of 1 × hh + 0px). The page is drawn with the size the design starts with; from here it is the
+	 * element's, as it changes (fonts arriving, the width). Not a state of the machine: it runs where the Interactivity API
+	 * drives the states too. The element is looked for in this scope, then in the page (a header can be drawn outside it), and
+	 * of its copies the one shown (a copy for another width has no box).
+	 */
+	var measureSpecs = [];
+	root.querySelectorAll("[data-dxui-measure]").forEach(function (el) {
+		tokens(el.getAttribute("data-dxui-measure")).forEach(function (spec) {
+			var p = spec.split(":");
+			if (p.length !== 4 || !p[0] || !p[1]) { return; }
+			measureSpecs.push({ el: el, prop: p[0], key: p[1], a: parseFloat(p[2]) || 0, b: parseFloat(p[3]) || 0 });
+		});
+	});
+	if (measureSpecs.length) {
+		var measuredIn = function (scope, key) {
+			var found = [];
+			scope.querySelectorAll("[data-dxui-measured]").forEach(function (el) {
+				tokens(el.getAttribute("data-dxui-measured")).forEach(function (pair) {
+					var cut = pair.indexOf(":");
+					var how = pair.slice(cut + 1).split(":");
+					if (cut > 0 && pair.slice(0, cut) === key) { found.push({ el: el, size: how[0], round: how[1] || "" }); }
+				});
+			});
+			return found;
+		};
+		var sources = {};
+		measureSpecs.forEach(function (spec) {
+			if (!sources[spec.key]) {
+				var own = measuredIn(root, spec.key);
+				sources[spec.key] = own.length ? own : measuredIn(document, spec.key);
+			}
+		});
+		var sizeOf = function (source) {
+			var el = source.el, size = null;
+			if (source.size === "rectHeight" || source.size === "rectWidth") {
+				var box = el.getBoundingClientRect();
+				size = source.size === "rectHeight" ? box.height : box.width;
+			} else if (typeof el[source.size] === "number") {
+				size = el[source.size];
+			}
+			// Rounded as the design rounds it (Math.ceil(…)).
+			return size !== null && (source.round === "ceil" || source.round === "floor" || source.round === "round") ? Math[source.round](size) : size;
+		};
+		var applyMeasure = function () {
+			measureSpecs.forEach(function (spec) {
+				var shown = (sources[spec.key] || []).filter(function (source) { return source.el.getClientRects().length > 0; })[0];
+				var size = shown ? sizeOf(shown) : null;
+				if (size === null) { return; }
+				// Important: the size the design starts with can be a class that is (an imported style becomes one).
+				spec.el.style.setProperty(spec.prop, Math.round((spec.a * size + spec.b) * 100) / 100 + "px", "important");
+			});
+		};
+		if (window.ResizeObserver) {
+			var watch = new ResizeObserver(applyMeasure);
+			Object.keys(sources).forEach(function (key) {
+				sources[key].forEach(function (source) { watch.observe(source.el); });
+			});
+		}
+		window.addEventListener("resize", applyMeasure);
+		applyMeasure();
 	}
 	root.querySelectorAll(".rv-mbp, [data-dxui-method], .dxui-method").forEach(function (wrap) {
 		var rows = wrap.querySelectorAll(".rv-mbp-row");
@@ -1812,6 +1965,8 @@ JS;
 			|| str_contains( $hay, 'role="tab"' )
 			|| str_contains( $hay, 'role="combobox"' )
 			|| str_contains( $hay, 'data-state' )
+			// A size the page measures, which another element follows (a fixed header's height, the box under it).
+			|| str_contains( $hay, 'data-dxui-measure' )
 		) {
 			return self::javascript();
 		}

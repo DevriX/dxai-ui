@@ -11,6 +11,8 @@ import ImportSummary from '../components/ImportSummary';
 import { MenuPagesRun, QuickDrop, QuickPlan, SiteReview, holdNewPages } from './QuickStart';
 import { postForm } from '../upload';
 import {
+	buildOnce,
+	mergeAudits,
 	CHROME_INFO_KEYS,
 	chromeCopy,
 	chromeFacts,
@@ -118,6 +120,12 @@ const ROUND_STUCK_MS = 150 * 1000;
 
 /* Status reads that may fail in a row before the screen gives up asking. */
 const SAVE_STATUS_MISSES = 5;
+
+/*
+ * A piece of the design that is a section of its own. The skip link and the box under a fixed header only open the page
+ * (Section_Library::opening_pieces() marks them `opens_page`): they stay in the page, with no piece, count or pattern of their own.
+ */
+const isPiece = ( item ) => ! item?.opens_page;
 
 function mergeGeneration( acc, part ) {
 	if ( ! part ) {
@@ -271,6 +279,8 @@ export default function ConvertWizard() {
 	} );
 
 	const runToken = useRef( 0 );
+	// "Build my site" while it holds the pages and starts the save (buildOnce()).
+	const building = useRef( { running: false } );
 	const crawlStop = useRef( null );
 	// The pending /save-status read, while a save's lost answer is looked for.
 	const saveWatch = useRef( 0 );
@@ -428,10 +438,17 @@ export default function ConvertWizard() {
 	}, [ quick, step ] ); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// "Build my site": the pages this import makes are drafts until the whole site is seen and the person chooses (Network\Site_Review).
+	// Once a press (buildOnce()); when the pages cannot be held, nothing is saved.
 	function quickBuild() {
 		const pages = !! ( plan && plan.hasMenu && ( crawlWanted || createMissingPages ) );
-		setMenuPagesDone( false );
-		( pages ? holdNewPages( file && file.name ) : Promise.resolve() ).then( () => addToWordPress() );
+		buildOnce( building.current, pages, {
+			hold: () => holdNewPages( file && file.name ),
+			build: () => {
+				setMenuPagesDone( false );
+				addToWordPress();
+			},
+			fail: () => setError( __( 'The pages this import makes could not be kept as drafts for you to see first, so nothing was saved. Try again.', 'dx-ui' ) ),
+		} );
 	}
 
 	const stepIndex = useMemo( () => {
@@ -821,9 +838,9 @@ export default function ConvertWizard() {
 					type: 'done',
 					id: 'compile',
 					detail: sprintf(
-						/* translators: %d: number of sections */
-						_n( '%d section compiled', '%d sections compiled', next.length, 'dx-ui' ),
-						next.length
+						/* translators: %d: number of pieces (the header, the footer and the sections) */
+						_n( '%d piece compiled', '%d pieces compiled', next.filter( isPiece ).length, 'dx-ui' ),
+						next.filter( isPiece ).length
 					) + ( typeof score === 'number' ? ' · ' + sprintf(
 						/* translators: %d: fidelity score out of 100 */
 						__( 'fidelity %d/100', 'dx-ui' ),
@@ -883,7 +900,7 @@ export default function ConvertWizard() {
 		}
 		const token = runToken.current;
 		const crawlOn = crawlWanted;
-		const included = structures.filter( ( item ) => item.included !== false ).length;
+		const included = structures.filter( ( item ) => isPiece( item ) && item.included !== false ).length;
 		// What this save is asked to do with the header and footer.
 		const asked = chromeChosen;
 		chromeAskedRef.current = asked;
@@ -903,7 +920,7 @@ export default function ConvertWizard() {
 					/* translators: 1: pieces included, 2: pieces in the design */
 					__( '%1$d of %2$d pieces included', 'dx-ui' ),
 					included,
-					structures.length
+					structures.filter( isPiece ).length
 				),
 			} );
 		}
@@ -1459,8 +1476,12 @@ export default function ConvertWizard() {
 	}
 
 	function crawlTally( p ) {
+		// `created` counts every page the crawl saved; `pages_updated` those of them an earlier import had made (`updated` is when
+		// the crawl last moved, a time).
+		const made = Math.max( 0, ( p.created || 0 ) - ( p.pages_updated || 0 ) );
 		return [
-			sprintf( /* translators: %d: pages created */ _n( '%d page created', '%d pages created', p.created || 0, 'dx-ui' ), p.created || 0 ),
+			sprintf( /* translators: %d: pages created */ _n( '%d page created', '%d pages created', made, 'dx-ui' ), made ),
+			p.pages_updated ? sprintf( /* translators: %d: pages updated */ _n( '%d page updated', '%d pages updated', p.pages_updated, 'dx-ui' ), p.pages_updated ) : '',
 			p.ai === false
 				? ''
 				: ! p.engine || p.engine === 'design'
@@ -1479,6 +1500,8 @@ export default function ConvertWizard() {
 			crawl_errors: r.crawl_errors || [],
 			pages_restyled: r.pages_restyled || 0,
 			restyle_engine: r.restyle_engine || base.restyle_engine || '',
+			// What the checks found on the pages built from the old site, after what they found on the save's own.
+			audits: mergeAudits( base.audits, r.audits ),
 		};
 		// The finishing pass rebuilds the menus with the new pages; when it
 		// reports them, that report is the one that stands.
@@ -1493,6 +1516,7 @@ export default function ConvertWizard() {
 		}
 		const tally = {
 			created: merged.pages_created.length,
+			pages_updated: merged.pages_created.filter( ( row ) => row?.updated ).length,
 			restyled: merged.pages_restyled,
 			errors: merged.crawl_errors.length,
 			ai: p.ai,
@@ -1541,7 +1565,9 @@ export default function ConvertWizard() {
 
 	function crawlPartial( base ) {
 		const c = crawl || {};
-		const created = ( c.queue || [] ).filter( ( row ) => row.state === 'created' ).map( ( row ) => ( { id: row.id, label: row.label, path: row.path } ) );
+		const created = ( c.queue || [] )
+			.filter( ( row ) => row.state === 'created' || row.state === 'updated' )
+			.map( ( row ) => ( { id: row.id, label: row.label, path: row.path, ...( row.state === 'updated' ? { updated: true } : {} ) } ) );
 		return {
 			...base,
 			pages_created: created,
@@ -1723,7 +1749,7 @@ export default function ConvertWizard() {
 				: ( path ? PATHS.find( ( item ) => item.id === path )?.title || path : __( 'Not selected', 'dx-ui' ) ),
 		},
 		{ label: __( 'Scope', 'dx-ui' ), value: scope === 'site' ? __( 'Whole site', 'dx-ui' ) : __( 'One page', 'dx-ui' ) },
-		{ label: __( 'Pieces', 'dx-ui' ), value: structures.length || 0 },
+		{ label: __( 'Pieces', 'dx-ui' ), value: structures.filter( isPiece ).length },
 		{ label: __( 'Assets', 'dx-ui' ), value: harvest ? ( harvest.summary?.images || 0 ) + ( harvest.summary?.videos || 0 ) + ( harvest.summary?.fonts || 0 ) : 0 },
 	];
 	function improveStructure( index ) {
@@ -2094,7 +2120,7 @@ export default function ConvertWizard() {
 								? sprintf( /* translators: %s: theme name */ __( '%s draws the site’s own header and footer, so they stay; the design’s can be put in Menus and Widgets under “Change something”.', 'dx-ui' ), facts.themeName || __( 'Your theme', 'dx-ui' ) )
 								: '' ) }
 						front={ front }
-						sections={ structures.length }
+						sections={ structures.filter( isPiece ).length }
 						busy={ busy }
 						onBuild={ quickBuild }
 						onChange={ () => setFullView( true ) }
@@ -2133,7 +2159,7 @@ export default function ConvertWizard() {
 							/>
 						</div>
 						<ul className="dxui-pieces">
-							{ structures.map( ( item, index ) => (
+							{ structures.map( ( item, index ) => isPiece( item ) && (
 								<li key={ item.key || index }>
 									<label className={ 'dxui-chip' + ( item.included !== false ? ' is-on' : '' ) }>
 										<input
@@ -2151,7 +2177,7 @@ export default function ConvertWizard() {
 						</button>
 						{ showAdjust && (
 							<div className="dxui-adjust">
-								{ structures.map( ( item, index ) => (
+								{ structures.map( ( item, index ) => isPiece( item ) && (
 									<div className="dxui-card" key={ item.key || index }>
 										<SelectControl
 											label={ item.title || item.type }
@@ -2293,22 +2319,16 @@ function ImportAudit( { audit } ) {
 		);
 	}
 
+	// The findings themselves are open above the buttons (ImportSummary); not listed twice.
 	return (
 		<div className="dxui-audit dxui-audit--warn">
 			<p>
 				{ sprintf(
 					/* translators: %d: number of problems found. */
-					__( 'The import finished, but %d check(s) found a problem:', 'dx-ui' ),
+					_n( 'The import checks found %d problem; it is listed above.', 'The import checks found %d problems; they are listed above.', findings.length, 'dx-ui' ),
 					findings.length
 				) }
 			</p>
-			<ul>
-				{ findings.map( ( finding ) => (
-					<li key={ finding.check }>
-						<code>{ finding.check }</code> { finding.detail }
-					</li>
-				) ) }
-			</ul>
 			{ measured }
 			{ audit.note && <p className="dxui-audit-note">{ audit.note }</p> }
 		</div>

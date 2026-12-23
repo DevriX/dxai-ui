@@ -1,5 +1,6 @@
 /* global dxUI */
 import { useEffect, useState } from '@wordpress/element';
+import { pageTitle, screenWatch } from './a11y';
 
 /*
  * The app's addresses. Each wp-admin screen is one page (admin.php?page=…); inside the Designs screen the hash says which
@@ -46,6 +47,24 @@ export function useRoute() {
 		return () => window.removeEventListener( 'hashchange', on );
 	}, [] );
 	return route;
+}
+
+/*
+ * Another screen opened in the Designs screen moves the focus to its title (Page), and the browser's title follows it. The
+ * watch listens before any screen does, so it knows of the change before they draw.
+ */
+const watch = screenWatch( parseHash( window.location.hash ) );
+window.addEventListener( 'hashchange', () => watch.seen( parseHash( window.location.hash ) ) );
+const BASE_TITLE = document.title;
+
+/** Whether another screen opened since this was last asked: then the title of the one drawn takes the focus. */
+export function takeRouteFocus() {
+	return watch.take();
+}
+
+/** Names the screen in the browser's title, most particular part first; with none, the title WordPress gave it. */
+export function setTitle( ...parts ) {
+	document.title = pageTitle( parts, BASE_TITLE );
 }
 
 /** Go to a hash (the list: '#/'). */

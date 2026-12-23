@@ -577,7 +577,9 @@ final class Preflight {
 			if ( $selector === '' ) {
 				continue;
 			}
-			$scoped[] = '&' === $selector ? $scope : $scope . ' :where(' . $selector . ')';
+			// A pseudo-element stays after the `:where()` (Css_Scoper::where()): inside it,
+			// `::before` matched nothing, and the reset never reached one.
+			$scoped[] = '&' === $selector ? $scope : $scope . ' ' . \DX_UI\Compiler\Css_Scoper::where( $selector );
 		}
 
 		if ( $scoped === array() ) {

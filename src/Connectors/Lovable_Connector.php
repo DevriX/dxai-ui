@@ -213,15 +213,24 @@ final class Lovable_Connector {
 	 * @return array<int, array<string, mixed>>
 	 */
 	private function build_pages( array $components ): array {
-		$pages = array();
-		foreach ( $this->rank_page_files( $components ) as $path ) {
+		$pages  = array();
+		$ranked = $this->rank_page_files( $components );
+		// The page `/` only redirects to is the design's entry point (rank_page_files()), and stands at `/` as it did.
+		$target = $this->redirect_target( $components, $ranked );
+		foreach ( $ranked as $path ) {
 			$body = (string) $components[ $path ];
 			if ( $body === '' ) {
 				continue;
 			}
+			$slug  = $this->slug_from_path( $path );
+			$title = $this->title_from_source( $path, $body );
+			if ( $target !== '' && $slug === '/' . $target ) {
+				$slug  = '/';
+				$title = $title === $this->title_from_path( $path ) ? 'Home' : $title;
+			}
 			$pages[] = array(
-				'slug'     => $this->slug_from_path( $path ),
-				'title'    => $this->title_from_source( $path, $body ),
+				'slug'     => $slug,
+				'title'    => $title,
 				'file'     => $path,
 				'code'     => $body,
 				'sections' => Tsx_Section_Splitter::sections( $body ),
@@ -343,15 +352,7 @@ final class Lovable_Connector {
 		 * it must never outrank a route that does, and where it names a target
 		 * that target is the design's real entry point.
 		 */
-		$target = '';
-		foreach ( $ranked as $path ) {
-			$body = (string) ( $components[ $path ] ?? '' );
-			if ( ! $this->renders_markup( $body )
-				&& preg_match( '/redirect\(\s*\{[^}]*\bto:\s*["\']([^"\']+)["\']/', $body, $m ) ) {
-				$target = trim( $m[1], '/' );
-				break;
-			}
-		}
+		$target = $this->redirect_target( $components, $ranked );
 
 		$renders = array();
 		$named   = array();
@@ -373,6 +374,24 @@ final class Lovable_Connector {
 		);
 
 		return $ranked;
+	}
+
+	/**
+	 * Where a route that only redirects sends the visitor (`redirect({ to: "/about" })`), without its slashes; '' when none does.
+	 *
+	 * @param array<string, string> $components
+	 * @param array<int, string>    $paths
+	 */
+	private function redirect_target( array $components, array $paths ): string {
+		foreach ( $paths as $path ) {
+			$body = (string) ( $components[ $path ] ?? '' );
+			if ( ! $this->renders_markup( $body )
+				&& preg_match( '/redirect\(\s*\{[^}]*\bto:\s*["\']([^"\']+)["\']/', $body, $m ) ) {
+				return trim( $m[1], '/' );
+			}
+		}
+
+		return '';
 	}
 
 	/** Whether this module returns any markup, as opposed to being a stub. */
@@ -410,8 +429,11 @@ final class Lovable_Connector {
 		// Matching only files directly under routes/ meant a design whose real
 		// page lived one directory down was never a candidate at all, and the
 		// import produced an empty page.
-		return (bool) preg_match( '#/(routes|pages)/(.+/)?[^/]+\.(tsx|jsx)$#', $norm )
-			|| (bool) preg_match( '#/(app|src)/(page|index)\.(tsx|jsx)$#', $norm );
+		if ( preg_match( '#/(routes|pages)/(.+/)?[^/]+\.(tsx|jsx)$#', $norm ) ) {
+			return $this->route_segments( $norm ) !== null;
+		}
+
+		return (bool) preg_match( '#/(app|src)/(page|index)\.(tsx|jsx)$#', $norm );
 	}
 
 	/**
@@ -471,7 +493,64 @@ final class Lovable_Connector {
 		return str_contains( $norm, '/components/ui/' ) || str_contains( $norm, '/ui/shadcn/' );
 	}
 
+	/**
+	 * The address a route file stands for, as the file-based routers read it, segment by segment; null when the file is no page of
+	 * its own. Under routes/ or pages/: a folder is a segment and so is each part of a dotted name (`team.members.tsx` is
+	 * /team/members), `index` and `route` are their folder's page, `(group)` and a leading `_` (a pathless layout) add nothing, and a
+	 * trailing `_` is dropped. Not a page: a route with a parameter or the catch-all (`$slug`, `$`), a file the router ignores (`-x`),
+	 * a pathless layout itself (`_layout.tsx`), the not-found page (`NotFound.tsx`, `404.tsx`).
+	 *
+	 * Only the file name was read: `routes/about/index.tsx` and `routes/services/index.tsx` were both `/`, titled Home, and each
+	 * import of the site wrote over the one before; NotFound.tsx was published as /notfound.
+	 *
+	 * @return array<int, string>|null
+	 */
+	private function route_segments( string $path ): ?array {
+		$norm = str_replace( '\\', '/', strtolower( $path ) );
+		if ( ! preg_match( '#/(?:routes|pages)/(.+)\.(?:tsx|jsx)$#', $norm, $m ) ) {
+			return array();
+		}
+		$parts = array();
+		foreach ( explode( '/', $m[1] ) as $folder ) {
+			foreach ( explode( '.', $folder ) as $part ) {
+				if ( $part !== '' ) {
+					$parts[] = $part;
+				}
+			}
+		}
+		$last     = count( $parts ) - 1;
+		$segments = array();
+		foreach ( $parts as $i => $part ) {
+			$leaf = $i === $last;
+			if ( str_starts_with( $part, '$' ) || $part === '*' || str_starts_with( $part, '-' ) ) {
+				return null;
+			}
+			if ( $leaf && ( str_starts_with( $part, '_' ) || in_array( str_replace( array( '-', '_' ), '', $part ), array( 'notfound', '404' ), true ) ) ) {
+				return null;
+			}
+			if ( str_starts_with( $part, '_' ) || ( str_starts_with( $part, '(' ) && str_ends_with( $part, ')' ) ) ) {
+				continue;
+			}
+			if ( $leaf && in_array( $part, array( 'index', 'route', 'page', 'home' ), true ) ) {
+				continue;
+			}
+			$segment = sanitize_title( rtrim( $part, '_' ) );
+			if ( $segment !== '' ) {
+				$segments[] = $segment;
+			}
+		}
+
+		return $segments;
+	}
+
 	private function slug_from_path( string $path ): string {
+		$segments = $this->route_segments( $path );
+		if ( $segments !== null && $segments !== array() ) {
+			return '/' . implode( '/', $segments );
+		}
+		if ( $segments === array() && preg_match( '#/(?:routes|pages)/#', str_replace( '\\', '/', strtolower( $path ) ) ) ) {
+			return '/';
+		}
 		$base = strtolower( (string) pathinfo( $path, PATHINFO_FILENAME ) );
 		if ( in_array( $base, array( 'index', 'page', 'home' ), true ) ) {
 			return '/';
@@ -492,6 +571,11 @@ final class Lovable_Connector {
 	}
 
 	private function title_from_path( string $path ): string {
+		$segments = $this->route_segments( $path );
+		if ( is_array( $segments ) && $segments !== array() ) {
+			// Its last segment, as a reader says it: routes/about/index.tsx is About, team.members.tsx is Members.
+			return ucwords( str_replace( '-', ' ', (string) end( $segments ) ) );
+		}
 		$base = (string) pathinfo( $path, PATHINFO_FILENAME );
 		if ( in_array( strtolower( $base ), array( 'index', 'page', 'home' ), true ) ) {
 			return 'Home';

@@ -91,6 +91,66 @@ $css = ':root { --rv-green: #00ff9c; } .rv-header { color: white; } .ignore { di
 $excerpt = DX_UI\Compiler\Design_Css::excerpt( $css );
 echo 'design_css=' . ( str_contains( $excerpt, '.rv-header' ) && str_contains( $excerpt, '--rv-green' ) ? 'ok' : 'fail' ) . PHP_EOL;
 
+// A file-based router's pages, each at the address its path says (Lovable_Connector::route_segments()): nested folders and dotted
+// names are segments, a route with a parameter, the catch-all, a pathless layout and the not-found page are no pages, and the page
+// `/` only redirects to is the Home. Archives made here, in the temp folder, and removed again.
+if ( class_exists( 'ZipArchive' ) ) {
+	$tmp_dir = trailingslashit( get_temp_dir() ) . 'dxui-lovable-routes-' . wp_generate_password( 6, false, false );
+	wp_mkdir_p( $tmp_dir );
+	$page_of = static fn( string $name ): string => "export default function P() {\n  return (<main className=\"p\"><section><h1>$name page</h1><p>Words of $name.</p></section></main>);\n}\n";
+	$routes  = static function ( string $name, array $files ) use ( $tmp_dir ): array {
+		$zip = new ZipArchive();
+		$zip->open( "$tmp_dir/$name.zip", ZipArchive::CREATE | ZipArchive::OVERWRITE );
+		$zip->addFromString( 'proj/package.json', '{"name":"x","dependencies":{"react":"^18","@tanstack/react-router":"^1"}}' );
+		foreach ( $files as $path => $code ) {
+			$zip->addFromString( 'proj/' . $path, $code );
+		}
+		$zip->close();
+		$doc = ( new DX_UI\Connectors\Lovable_Connector() )->import_zip( array( 'tmp_name' => "$tmp_dir/$name.zip", 'name' => "$name.zip" ) );
+		wp_delete_file( "$tmp_dir/$name.zip" );
+		$out = array();
+		foreach ( is_wp_error( $doc ) ? array() : (array) $doc->payload['pages'] as $page ) {
+			$out[ (string) preg_replace( '#^.*?/src/#', '', (string) $page['file'] ) ] = (string) $page['slug'] . ' ' . (string) $page['title'];
+		}
+
+		return $out;
+	};
+	$site = $routes(
+		'routes',
+		array(
+			'src/routes/__root.tsx'           => 'export const Route = createRootRoute({ component: () => <Outlet /> });',
+			'src/routes/index.tsx'            => $page_of( 'Home' ),
+			'src/routes/about/index.tsx'      => $page_of( 'About' ),
+			'src/routes/services/index.tsx'   => $page_of( 'Services' ),
+			'src/routes/team.members.tsx'     => $page_of( 'Members' ),
+			'src/routes/(legal)/privacy.tsx'  => $page_of( 'Privacy' ),
+			'src/routes/blog.$slug.tsx'       => $page_of( 'Post' ),
+			'src/routes/$.tsx'                => $page_of( 'Anything' ),
+			'src/routes/_layout.tsx'          => 'export default function L() { return (<div className="l"><Outlet /></div>); }',
+			'src/routes/-helpers/card.tsx'    => $page_of( 'Helper' ),
+			'src/pages/NotFound.tsx'          => $page_of( 'Not found' ),
+		)
+	);
+	echo 'routes_nested=' . ( ( $site['routes/about/index.tsx'] ?? '' ) === '/about About' && ( $site['routes/services/index.tsx'] ?? '' ) === '/services Services' ? 'ok' : 'fail ' . wp_json_encode( $site ) ) . PHP_EOL;
+	echo 'routes_flat_and_group=' . ( ( $site['routes/team.members.tsx'] ?? '' ) === '/team/members Members' && ( $site['routes/(legal)/privacy.tsx'] ?? '' ) === '/privacy Privacy' ? 'ok' : 'fail ' . wp_json_encode( $site ) ) . PHP_EOL;
+	echo 'routes_one_home=' . ( count( array_filter( $site, static fn( string $row ): bool => str_starts_with( $row, '/ ' ) ) ) === 1 && isset( $site['routes/index.tsx'] ) && str_starts_with( $site['routes/index.tsx'], '/ ' ) ? 'ok' : 'fail ' . wp_json_encode( $site ) ) . PHP_EOL;
+	echo 'routes_not_pages=' . ( array_intersect( array_keys( $site ), array( 'routes/blog.$slug.tsx', 'routes/$.tsx', 'routes/_layout.tsx', 'routes/-helpers/card.tsx', 'pages/NotFound.tsx', 'routes/__root.tsx' ) ) === array() ? 'ok' : 'fail ' . wp_json_encode( array_keys( $site ) ) ) . PHP_EOL;
+	$moved = $routes(
+		'redirect',
+		array(
+			'src/routes/index.tsx'         => "export const Route = createFileRoute('/')({ beforeLoad: () => { throw redirect({ to: \"/about\" }); } });\n",
+			'src/routes/about/index.tsx'   => $page_of( 'About' ),
+			'src/routes/pricing/index.tsx' => $page_of( 'Pricing' ),
+		)
+	);
+	echo 'routes_redirect_home=' . ( str_starts_with( $moved['routes/about/index.tsx'] ?? '', '/ ' ) && ( $moved['routes/pricing/index.tsx'] ?? '' ) === '/pricing Pricing' ? 'ok' : 'fail ' . wp_json_encode( $moved ) ) . PHP_EOL;
+	if ( is_dir( $tmp_dir ) ) {
+		rmdir( $tmp_dir );
+	}
+} else {
+	echo "routes=not here (no ZipArchive: the five route checks did not run)\n";
+}
+
 if ( $zip_path === '' ) {
 	// The archive half did not run: said here, and not counted as passed.
 	echo "zip=not here (GTM Strategy Hub.zip is not on this machine: its four checks did not run)\n";

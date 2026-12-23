@@ -33,7 +33,7 @@ function Group( { title, items, empty, onRestore, exportUrl } ) {
 						<tr>
 							<th scope="col">{ __( 'Title', 'dx-ui' ) }</th>
 							<th scope="col" className="dxui-collection__type">{ __( 'Type', 'dx-ui' ) }</th>
-							<th scope="col" className="dxui-collection__id">ID</th>
+							<th scope="col" className="dxui-collection__id">{ __( 'ID', 'dx-ui' ) }</th>
 							<th scope="col" className="dxui-collection__actions">{ __( 'Actions', 'dx-ui' ) }</th>
 						</tr>
 					</thead>

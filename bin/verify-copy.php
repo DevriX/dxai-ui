@@ -177,9 +177,115 @@ $step = '<p class="n">01</p><h3 class="t">You call, we answer</h3><p class="d">D
 $tick = '<span aria-hidden="true" class="tick">✔</span> Live answer';
 $expect( 'the words of a step keep the paragraph and heading they sit in', Copy_Writer::clean( $step ) === $step, Copy_Writer::clean( $step ) );
 $expect( 'and a mark in front of a line keeps its class and that it is hidden from readers', Copy_Writer::clean( $tick ) === $tick, Copy_Writer::clean( $tick ) );
-$expect( 'a script, an event handler and a style are still taken out', Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) === '<p>Aalert(1)</p>', Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) );
+// WordPress 7.2's wp_kses() leaves a script out with what it says; before 7.2 only the tags went, and the words stayed.
+$expect( 'a script, an event handler and a style are still taken out', in_array( Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ), array( '<p>A</p>', '<p>Aalert(1)</p>' ), true ), Copy_Writer::clean( '<p onclick="x()" style="color:red">A<script>alert(1)</script></p>' ) );
 
 wp_delete_post( $id, true );
+remove_all_filters( 'dx_ui_copy_engine' );
+
+echo "\nA long page, in parts\n";
+// The parts are small, so that one answer comes back well within the minute a host gives a request, and the screen asks for
+// them one request at a time.
+$item  = static fn( int $n, string $section, int $len = 40 ): array => array(
+	'id'      => 't' . $n,
+	'section' => $section,
+	'kind'    => 'paragraph',
+	'html'    => str_repeat( 'w', $len ),
+	'text'    => str_repeat( 'w', $len ),
+);
+$sizes = static fn( array $parts ): array => array_map( 'count', $parts );
+$list  = array();
+foreach ( range( 0, 99 ) as $n ) {
+	$list[] = $item( $n + 1, 'S' . intdiv( $n, 20 ) );
+}
+$expect( 'five sections of 20 blocks: parts of about 40, cut between sections', $sizes( Copy_Writer::chunks( $list ) ) === array( 40, 40, 20 ), wp_json_encode( $sizes( Copy_Writer::chunks( $list ) ) ) );
+$one = array_map( static fn( $i ) => array( 'section' => 'S' ) + $i, $list );
+$expect( 'one section of 100 blocks is cut where it is twice a part', $sizes( Copy_Writer::chunks( $one ) ) === array( 80, 20 ), wp_json_encode( $sizes( Copy_Writer::chunks( $one ) ) ) );
+$long = array();
+foreach ( range( 0, 11 ) as $n ) {
+	$long[] = $item( $n + 1, 'L' . intdiv( $n, 2 ), 500 );
+}
+$expect( 'long words make a part of fewer blocks: about 3,000 characters', $sizes( Copy_Writer::chunks( $long ) ) === array( 6, 6 ), wp_json_encode( $sizes( Copy_Writer::chunks( $long ) ) ) );
+$expect( 'a short page is one part, as before', $sizes( Copy_Writer::chunks( array_slice( $list, 0, 26 ) ) ) === array( 26 ) );
+
+$sections = '';
+foreach ( range( 0, 4 ) as $s ) {
+	$sections .= '<!-- wp:group {"metadata":{"name":"Part ' . $s . '"}} --><div class="wp-block-group">';
+	foreach ( range( 1, 20 ) as $p ) {
+		$sections .= '<!-- wp:paragraph --><p>Line ' . $p . ' of section ' . $s . ' about water damage.</p><!-- /wp:paragraph -->';
+	}
+	$sections .= '</div><!-- /wp:group -->';
+}
+$long_id = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'draft',
+		'post_title'   => 'Copy parts check',
+		'post_content' => $sections,
+	)
+);
+// Answers each block it is given in capitals, and keeps what it was asked.
+$echo = new class() extends \DX_UI\Engines\Abstract_Engine {
+	/** @var array<int, string> */
+	public array $asked = array();
+	public function get_id(): string { return 'echo'; }
+	public function get_label(): string { return 'Echo'; }
+	public function test_connection(): bool|\WP_Error { return true; }
+	public function generate( string $system, string $user, array $args = array() ): array|\WP_Error { return new \WP_Error( 'x', 'no' ); }
+	public function complete( string $system, string $user, array $args = array() ): string|\WP_Error {
+		$this->asked[] = $user;
+		$rows          = json_decode( substr( $user, (int) strpos( $user, "\nBLOCKS:\n" ) + 8 ), true );
+		return (string) wp_json_encode(
+			array(
+				'blocks' => array_map( static fn( $r ) => array( 'id' => $r['id'], 'text' => strtoupper( $r['text'] ) ), (array) $rows ),
+				'flags'  => array( 'Note ' . count( $this->asked ) ),
+			)
+		);
+	}
+};
+$ids_of = static fn( string $user ): array => array_column( (array) json_decode( substr( $user, (int) strpos( $user, "\nBLOCKS:\n" ) + 8 ), true ), 'id' );
+add_filter( 'dx_ui_copy_engine', static fn() => $echo );
+
+$whole = Copy_Writer::propose( $long_id );
+$expect( 'asked whole, the page is asked in 3 requests, each saying which part it is', ! is_wp_error( $whole ) && count( $echo->asked ) === 3 && $whole['parts'] === 3 && null === $whole['part'] && str_contains( $echo->asked[1], 'This is part 2 of 3' ) && count( $whole['blocks'] ) === 100 && $whole['changed'] === 100 );
+
+$echo->asked = array();
+$second      = Copy_Writer::propose( $long_id, null, false, 1 );
+$expect( 'one part: one request, with that part\'s blocks only', ! is_wp_error( $second ) && count( $echo->asked ) === 1 && $ids_of( $echo->asked[0] ) === array_map( static fn( $n ) => 't' . $n, range( 41, 80 ) ) && str_contains( $echo->asked[0], 'This is part 2 of 3' ) );
+$expect( '…and the answer has those blocks, how many parts there are, and the whole page\'s fingerprint', ! is_wp_error( $second ) && array_column( $second['blocks'], 'id' ) === array_map( static fn( $n ) => 't' . $n, range( 41, 80 ) ) && $second['part'] === 1 && $second['parts'] === 3 && $second['fingerprint'] === $whole['fingerprint'] );
+
+$merged = array();
+foreach ( array( 0, 1, 2 ) as $p ) {
+	$got    = Copy_Writer::propose( $long_id, null, false, $p );
+	$merged = array_merge( $merged, is_wp_error( $got ) ? array() : $got['blocks'] );
+}
+$expect( 'the three parts put together are the page asked whole', $merged === $whole['blocks'] );
+
+$echo->asked = array();
+$none        = Copy_Writer::propose( $long_id, null, false, 3 );
+$expect( 'a part the page does not have: refused, nothing asked', is_wp_error( $none ) && $none->get_error_code() === 'dx_ui_copy_part' && $echo->asked === array() );
+
+$rest = static function ( array $params ) use ( $long_id ) {
+	$req = new WP_REST_Request( 'POST', '/' . DX_UI_REST_NAMESPACE . '/copy/' . $long_id );
+	$req->set_body_params( $params );
+	return rest_do_request( $req );
+};
+$echo->asked = array();
+$res         = $rest( array( 'action' => 'generate', 'part' => 2 ) );
+$data        = $res->get_data();
+$expect( 'through the screen\'s route: one part a request', 200 === $res->get_status() && count( $echo->asked ) === 1 && 2 === ( $data['part'] ?? null ) && 3 === ( $data['parts'] ?? null ) && 20 === count( (array) ( $data['blocks'] ?? array() ) ), $res->get_status() . ' ' . wp_json_encode( array_diff_key( (array) $data, array( 'blocks' => 1 ) ) ) );
+$expect( '…a part below 0 is not a part', 400 === $rest( array( 'action' => 'generate', 'part' => -1 ) )->get_status() );
+$expect( '…and one past the end says the page changed', 409 === $rest( array( 'action' => 'generate', 'part' => 7 ) )->get_status() );
+
+$changes = array();
+foreach ( $merged as $b ) {
+	$changes[ $b['id'] ] = $b['after'];
+}
+$done = Copy_Writer::apply( $long_id, $changes, $second['fingerprint'] );
+$expect( 'the parts\' words are applied with the fingerprint the parts share', ! is_wp_error( $done ) && $done['applied'] === 100 && str_contains( (string) get_post_field( 'post_content', $long_id ), 'LINE 20 OF SECTION 4 ABOUT WATER DAMAGE.' ) );
+
+remove_all_filters( 'dx_ui_copy_engine' );
+wp_delete_post( $long_id, true );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail > 0 ? 1 : 0 );

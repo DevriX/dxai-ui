@@ -17,6 +17,8 @@ export default function NativeBlocks( { design: fixed = 0 } ) {
 	const [ home, setHome ] = useState( fixed );
 	const [ busy, setBusy ] = useState( false );
 	const [ note, setNote ] = useState( '' );
+	// What an action could not do: said beside its buttons, and the panel stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 
 	useEffect( () => {
 		apiFetch( { path: '/dx-ui/v1/native-blocks' + ( fixed ? '?design=' + fixed : '' ) } )
@@ -30,7 +32,10 @@ export default function NativeBlocks( { design: fixed = 0 } ) {
 	}, [] );
 
 	// The note belongs to the design it was written for.
-	useEffect( () => setNote( '' ), [ home ] );
+	useEffect( () => {
+		setNote( '' );
+		setFailed( '' );
+	}, [ home ] );
 
 	if ( error ) {
 		return <Notice status="error" isDismissible={ false }>{ error }</Notice>;
@@ -46,6 +51,7 @@ export default function NativeBlocks( { design: fixed = 0 } ) {
 	function run( action ) {
 		setBusy( true );
 		setNote( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/native-blocks', method: 'POST', data: { design: home, action } } )
 			.then( ( report ) => {
 				setData( { ...data, designs: data.designs.map( ( d ) => ( d.id === report.id ? report : d ) ) } );
@@ -71,7 +77,7 @@ export default function NativeBlocks( { design: fixed = 0 } ) {
 					setNote( __( 'The plugin’s own blocks are back.', 'dx-ui' ) );
 				}
 			} )
-			.catch( ( e ) => setError( e.message || __( 'Could not change the blocks.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'Could not change the blocks.', 'dx-ui' ) ) )
 			.finally( () => setBusy( false ) );
 	}
 
@@ -117,6 +123,7 @@ export default function NativeBlocks( { design: fixed = 0 } ) {
 					) }
 			</p>
 			{ note && <Notice status="success" isDismissible={ false }>{ note }</Notice> }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 			<div className="dxui-actions">
 				{ design.blocks > 0 && (
 					<Button variant="primary" onClick={ () => run( 'apply' ) } isBusy={ busy } disabled={ busy }>

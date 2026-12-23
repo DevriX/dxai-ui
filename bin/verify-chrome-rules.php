@@ -148,6 +148,39 @@ $expect( 'a box with something in it is not the box that holds a place: it is no
 list( $opening, $rest ) = Section_Library::split_lead( $body );
 $expect( 'content that does not open with them is not split', '' === $opening && $body === $rest );
 
+echo "\nA box fixed over the page before the sections is not the header\n";
+// A design that opens with a call bar fixed to the bottom of the screen (shown on phones), or with its phone menu (a drawer the height of the
+// screen, and the shade behind it), keeps them in its pages when its header goes to a part. They are fixed, as a header bar is, and the page
+// was taken to have its header already: the part was never added, and the page had no header at all.
+$fixed    = static fn( string $class, string $css, string $inner ): string => '<!-- wp:group {"className":"' . $class . '","dxuiCss":"' . $css . '"} --><div class="wp-block-group ' . $class . ' ' . Style_Hoister::css_class( $css ) . '">' . $inner . '</div><!-- /wp:group -->';
+$link     = '<!-- wp:paragraph --><p><a href="tel:+15550100">Call now</a></p><!-- /wp:paragraph -->';
+$menu     = $group( 'nav', 'gap-2', 'display:flex' );
+$call_bar = $fixed( 'inset-x-0 fixed bottom-0', 'display:none;z-index:150', $link );
+$shade    = '<!-- wp:dx-ui/box {"dxuiCss":"position:fixed;inset:0;z-index:70"} --><div class="' . Style_Hoister::css_class( 'position:fixed;inset:0;z-index:70' ) . '"></div><!-- /wp:dx-ui/box -->';
+$drawer   = $fixed( 'phone-drawer', 'position:fixed;top:0;bottom:0;left:0;width:300px', $link . $link );
+$top_bar  = $fixed( 'top-bar', 'position:fixed;top:0;left:0;right:0;z-index:100', $menu );
+$side_bar = $fixed( 'side-bar', 'position:fixed;top:0;bottom:0;left:0;width:260px', $menu );
+
+$with = $read( $page( 'Chrome rules fixture call bar page', $skip . "\n\n" . $call_bar . "\n\n" . $body, $kept ) );
+$expect( 'a call bar fixed to the bottom after the skip link: the page is given the part', str_contains( $with, 'wp:template-part' ) && str_contains( $with, $key ), substr( $with, 0, 160 ) );
+$expect( '…after the skip link, before the sections, and the call bar stays, once', $at( $with, 'wp-block-dx-ui-link' ) < $at( $with, 'wp:template-part' ) && $at( $with, 'wp:template-part' ) < $at( $with, 'py-0' ) && 1 === substr_count( $with, '"className":"inset-x-0 fixed bottom-0"' ) );
+
+$with = $read( $page( 'Chrome rules fixture phone menu page', $shade . "\n\n" . $drawer . "\n\n" . $space . "\n\n" . $body, $kept ) );
+$expect( 'a phone menu (its shade, inset:0, and a drawer from top to bottom) and the box: the page is given the part', str_contains( $with, 'wp:template-part' ) && str_contains( $with, $key ), substr( $with, 0, 160 ) );
+$expect( '…and the drawer and the shade stay, once', 1 === substr_count( $with, '"className":"phone-drawer"' ) && 1 === substr_count( $with, '<!-- wp:dx-ui/box {"dxuiCss":"position:fixed;inset:0' ) );
+
+$with = $read( $page( 'Chrome rules fixture fixed top bar page', $skip . "\n\n" . $top_bar . "\n\n" . $body, $kept ) );
+$expect( 'a bar fixed to the top with the menu in it is the page\'s header: it is not given a second', ! str_contains( $with, 'wp:template-part' ) && 1 === substr_count( $with, '"className":"top-bar"' ) );
+$with = $read( $page( 'Chrome rules fixture side bar page', $side_bar . "\n\n" . $body, $kept ) );
+$expect( 'nor is a bar the height of the screen with the menu in it (a header down the side)', ! str_contains( $with, 'wp:template-part' ) );
+
+$flat = Section_Library::flatten( parse_blocks( $skip . "\n\n" . $call_bar . "\n\n" . $body ) );
+$run  = Section_Library::chrome_blocks( $flat )['header'];
+$expect( 'the call bar is still read as what opens the page with the skip link (the copy writer and the page order keep it where it is)', array( 0, 2 ) === $run, wp_json_encode( $run ) );
+$expect( 'but it is not a header', ! Section_Library::holds_header( $flat, $run ) );
+$flat = Section_Library::flatten( parse_blocks( $shade . "\n\n" . $drawer . "\n\n" . $header . "\n\n" . $body ) );
+$expect( 'a header after the phone menu is', Section_Library::holds_header( $flat, Section_Library::chrome_blocks( $flat )['header'] ) );
+
 $fin();
 echo "\n$pass passed, $fail failed\n";
 exit( $fail > 0 ? 1 : 0 );
