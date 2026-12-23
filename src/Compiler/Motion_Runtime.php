@@ -54,6 +54,60 @@ final class Motion_Runtime {
 		return substr( md5( self::body() ), 0, 12 );
 	}
 
+	/** The runtime as one file of the plugin, minified, written by `npm run build` (bin/build-front.cjs). */
+	public const SHARED_FILE = 'assets/js/motion-runtime.min.js';
+
+	/**
+	 * URL of the runtime every page can share, or '' when there is no current one.
+	 *
+	 * A page's script used to be the only place the runtime was: each imported page wrote its own copy into
+	 * uploads/dx-ui/pattern-{id}.js, so three pages carried three byte-identical 67 KB files and a visitor downloaded the
+	 * runtime again on every page of the site. The plugin's own copy is cached once for all of them, minified (27 KB, 7 KB
+	 * on the wire) and deferred.
+	 *
+	 * Only the copy built from this runtime is served: a build left over from another version would run code the pages'
+	 * marks were not compiled for, so then each page keeps the script it has. SCRIPT_DEBUG keeps them too: what runs is
+	 * then readable, as in the page's own file.
+	 */
+	public static function shared_src(): string {
+		static $src = null;
+		if ( null !== $src ) {
+			return $src;
+		}
+		$src  = '';
+		$path = DX_UI_DIR . self::SHARED_FILE;
+		if ( ( defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG ) || ! is_readable( $path ) ) {
+			return $src;
+		}
+		$head = (string) file_get_contents( $path, false, null, 0, 64 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the plugin's own file, its first line.
+		if ( str_starts_with( $head, self::BEGIN . self::version() . ' */' ) ) {
+			$src = DX_UI_URL . self::SHARED_FILE;
+		}
+
+		return $src;
+	}
+
+	/**
+	 * Whether a stored page script is the current runtime and nothing else: the page can load the shared copy instead.
+	 *
+	 * Byte for byte, so a script that also carries the design's own code (an HTML archive's scripts, compiled behaviour),
+	 * or an older runtime the refresh has not reached yet, keeps being served whole. The size is compared first, so a
+	 * page whose script differs costs a stat and no read.
+	 */
+	public static function is_runtime_only( string $path ): bool {
+		static $current = null;
+		if ( null === $current ) {
+			$js      = self::javascript();
+			$current = array( strlen( $js ), md5( $js ) );
+		}
+		if ( $path === '' || ! is_readable( $path ) ) {
+			return false;
+		}
+		clearstatcache( true, $path );
+
+		return filesize( $path ) === $current[0] && md5_file( $path ) === $current[1];
+	}
+
 	/**
 	 * $js with the runtime inside it replaced by the current one, or $js as
 	 * it is when it holds the current runtime already, or none.
@@ -632,7 +686,9 @@ final class Motion_Runtime {
 		el.addEventListener("blur", function () { if (!machineOwns(el)) { setHoverState(el, false); } });
 		leaveKeys(el, function () { if (!machineOwns(el)) { setHoverState(el, false); } });
 	});
-	if (root.querySelector("[data-lucide]")) {
+	// Only an icon still to be drawn: the server draws every icon it knows into the HTML (Blocks\Lucide_Icons), and that
+	// <svg> keeps `data-lucide` as Lucide's own does.
+	if (root.querySelector("[data-lucide]:not(svg)")) {
 		var bootIcons = function () {
 			if (window.lucide && typeof window.lucide.createIcons === "function") {
 				window.lucide.createIcons({ attrs: { "stroke-width": 2 } });
