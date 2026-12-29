@@ -19,9 +19,11 @@ use DX_UI\Pages\Section_Library;
  * site, so the same kind of element has the same style, whatever the design did, and a page made later follows the Home's.
  *
  * What is "the same" is read from the Home, the page the design is judged by: of the style a section title has on it, the one most
- * of them have is the style of every section title (Harmony: the profile of a Home). It is written into each block's own CSS and
- * classes — where a person finds it, edits it, and where the editor draws it — not forced on top by a rule: the title's size is the
- * `font-size` in its Design CSS (or its class), the same one on every page, so a block edited by hand is still the person's.
+ * of them have is the style of every section title on the design's other pages (Harmony: the profile of a Home). The Home itself is
+ * left as the design made it: it is the reference, and its own heading sizes and spacing are the design's (home()). The style is
+ * written into each block's own CSS and classes — where a person finds it, edits it, and where the editor draws it — not forced on
+ * top by a rule: the title's size is the `font-size` in its Design CSS (or its class), the same one on every page, so a block edited
+ * by hand is still the person's.
  *
  * Both passes are whole-page ones (Converter::page()): they need the headings and the sections of the page together, and the
  * header, the footer and the navigation are not either. They are the Native blocks engine's, so they run on an import, on a page
@@ -65,10 +67,14 @@ abstract class Style_Harmony extends Converter {
 		return true;
 	}
 
-	/** Whether the design's Home has these passes on (the filter), and there is a Home to judge by. */
+	/**
+	 * The Home to judge by, when the design's Home has these passes on (the filter) and the content is not the Home's own: 0 otherwise.
+	 * The Home is the reference the passes measure from, so it keeps the design's own heading sizes and spacing; only the pages built
+	 * from it (the design's other pages, a page made later, a section from the Library) take its style.
+	 */
 	protected static function home(): int {
 		$home = (int) ( self::$context['home'] ?? 0 );
-		if ( $home < 1 || get_post_status( $home ) === false ) {
+		if ( $home < 1 || get_post_status( $home ) === false || (int) ( self::$context['post'] ?? 0 ) === $home ) {
 			return 0;
 		}
 

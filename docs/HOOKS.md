@@ -190,7 +190,7 @@ Whether the same kind of element gets the same style across a design's pages (th
 @param int  $home The design's Home.
 
 - `src/Blocks/Native/Library_Style.php:65` — value and arguments: `true`, `$home`
-- `src/Blocks/Native/Style_Harmony.php:81` — value and arguments: `true`, `$home`
+- `src/Blocks/Native/Style_Harmony.php:87` — value and arguments: `true`, `$home`
 
 ### dx_ui_harvest_unreferenced
 

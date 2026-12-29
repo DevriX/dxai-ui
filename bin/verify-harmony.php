@@ -7,7 +7,9 @@
  * Makes a Home and takes pages through Native_Blocks::convert_content() with it as their design: the title most of the Home's
  * sections have is the title of every section of every page, and the padding most of its sections have is theirs. Everything that
  * must be left alone is checked as much as what changes: a label, a card's title, a title set by hand, the header and the footer, a
- * hero, a thin bar, a section padded by a class on every side. Writes only the Home, and removes it. Exit code 1 when a check fails.
+ * hero, a thin bar, a section padded by a class on every side. The Home itself is left as the design made it: it is the reference.
+ * Writes the Home, and a second Home with a page of its design for Native_Blocks::apply(), and removes them by their ids. Exit code 1
+ * when a check fails.
  *
  * @package DX_UI
  */
@@ -187,6 +189,40 @@ echo "\nA page written as one group around everything\n";
 $framed = $g( '', '', $g( '', 'padding-top:60px;padding-bottom:60px', $p ) . $g( '', 'padding-top:100px;padding-bottom:70px', $p ) . $g( '', 'padding-top:80px;padding-bottom:80px', $p ), 'div', array( 'className' => 'wp-frame' ) );
 $r      = $run( $framed );
 $expect( 'the sections inside the wrapper are the page\'s sections', ( $r['counts']['section_spacing'] ?? 0 ) === 3, wp_json_encode( $r['counts'] ) );
+
+echo "\nThe Home is the reference: it keeps the design's own headings and spacing\n";
+// The Home's fifth title is 54px where most are 52px; on any other page of the design it would take the Home's 52px.
+$on_home = Native_Blocks::convert_content( $home_content, array( 'home' => $home_id, 'post' => $home_id ) );
+$expect( 'the Home itself is left alone by both passes', ( $on_home['counts']['heading_scale'] ?? 0 ) === 0 && ( $on_home['counts']['section_spacing'] ?? 0 ) === 0, wp_json_encode( $on_home['counts'] ) );
+$expect( '…so its title of another size keeps it (54px, not the 52px most of its titles have)', str_contains( $on_home['content'], 'clamp(32px,4vw,54px)' ), $on_home['content'] );
+$built = Native_Blocks::convert_content( $home_content, array( 'home' => $home_id, 'post' => $home_id + 1 ) );
+$expect( 'the same blocks on a page built from it take the Home\'s style', ( $built['counts']['heading_scale'] ?? 0 ) >= 1 && ! str_contains( $built['content'], 'clamp(32px,4vw,54px)' ), wp_json_encode( $built['counts'] ) );
+// As an import does it: Native_Blocks::apply() over the design's posts, the Home and a page of the design.
+// Its Home has one more section, padded 72/48px where most of its sections have 92/64: on a page of the design it would take 92/64.
+$design_home = (int) wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Harmony fixture Home (applied)', 'post_content' => wp_slash( $home_content . "\n\n" . $g( '', 'padding-top:72px;padding-bottom:48px', $p ) ) ) );
+$page_body   = $g( '', 'padding-top:130px;padding-bottom:20px', $h( 2, 'mb-4', 'font-size:40px', 'A title of its own' ) . $p ) . "\n\n" . $g( '', $PAD, $h( 2, 'mb-3 uppercase fw-800 lh-1', $TITLE ) . $p ) . "\n\n" . $g( '', $PAD, $p );
+$design_page = (int) wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'publish',
+		'post_title'   => 'Harmony fixture page of the design',
+		'post_content' => wp_slash( $page_body ),
+		'meta_input'   => array( \DX_UI\Structures\Page_Scope::META => (string) $design_home ),
+	)
+);
+try {
+	$expect( 'the design\'s posts are its Home and its page', array_values( array_intersect( \DX_UI\Compiler\Color_Usage::posts( $design_home ), array( $design_home, $design_page ) ) ) === array( $design_home, $design_page ), wp_json_encode( \DX_UI\Compiler\Color_Usage::posts( $design_home ) ) );
+	Native_Blocks::apply( $design_home );
+	$home_after = (string) get_post_field( 'post_content', $design_home );
+	$page_after = (string) get_post_field( 'post_content', $design_page );
+	$expect( 'after apply() the Home keeps its title of another size', str_contains( $home_after, 'clamp(32px,4vw,54px)' ), $home_after );
+	$expect( '…and its section of another padding (72/48px)', str_contains( $home_after, 'padding-top:72px;padding-bottom:48px' ), $home_after );
+	$expect( '…and its page takes the Home\'s title style', ! str_contains( $page_after, 'font-size:40px' ) && str_contains( $page_after, 'clamp(32px,4vw,52px)' ), $page_after );
+	$expect( '…and the Home\'s section padding', ! str_contains( $page_after, 'padding-top:130px' ) && str_contains( $page_after, $PAD_T ), $page_after );
+} finally {
+	wp_delete_post( $design_page, true );
+	wp_delete_post( $design_home, true );
+}
 
 echo "\nWhen the Home repeats nothing\n";
 $odd_titles = implode( "\n\n", array( $g( '', '', $h( 2, 'one', '' ) ), $g( '', '', $h( 2, 'two', '' ) ), $g( '', '', $h( 2, 'three', '' ) ) ) );
