@@ -198,7 +198,12 @@ final class Layout extends Converter {
 			return null;
 		}
 		// The width of the site's own containers, not the design's: no wider than the widest the theme has (Utility_Classes::system()).
-		$content = self::fit_width( $m[1] ) - $pad;
+		// A container whose children's layout depends on its width (an auto-fit grid) keeps the design's width.
+		$fluid = false;
+		foreach ( $children as $child ) {
+			$fluid = $fluid || Utility_Classes::fluid_grid_in( $child );
+		}
+		$content = self::fit_width( $m[1], $fluid ) - $pad;
 		if ( $content < 200 ) {
 			return null;
 		}
@@ -215,8 +220,8 @@ final class Layout extends Converter {
 	}
 
 	/** A container's width in px kept within the site's design system, as the classes the plugin makes are (Utility_Classes::fit_system()). */
-	private static function fit_width( string $px ): float {
-		$fit = Utility_Classes::fit_system( 'max-width:' . $px . 'px' );
+	private static function fit_width( string $px, bool $fluid = false ): float {
+		$fit = Utility_Classes::fit_system( 'max-width:' . $px . 'px', $fluid );
 
 		return preg_match( '/^max-width:([\d.]+)px$/', $fit, $f ) === 1 ? (float) $f[1] : (float) $px;
 	}

@@ -138,6 +138,9 @@ final class Utility_Classes {
 	/** The generated catalogue, relative to the plugin root. */
 	private const DATA_FILE = 'data/dx-utilities.php';
 
+	/** A grid whose columns come from its width: `repeat(auto-fit, …)` or `repeat(auto-fill, …)`, in CSS or in a Tailwind class. */
+	private const FLUID_GRID = '/repeat\(\s*auto-fi(?:t|ll)\s*,/i';
+
 	/**
 	 * The plugin's own classes (family()) — part of version(), so a change to
 	 * them invalidates every cached stylesheet built with the old ones.
@@ -317,10 +320,11 @@ final class Utility_Classes {
 	}
 
 	/**
-	 * The bounds of the site's design system, read from the theme's own classes: the widest `max-w-<n>px` it has (on a grid of 5px,
-	 * 1200 on american-restoration) and the largest padding it has (its spacing scale ends at `24-5`: 98px). Null when the theme
-	 * has no such classes (no catalogue: there is nothing to keep within). `dx_ui_design_system` (array|null: max_width, padding in
-	 * px) changes them, or returns null to switch the fitting off.
+	 * The bounds of the site's design system, read from the DX catalogue the plugin ships (data/dx-utilities.php), whose classes a DX
+	 * theme has: the widest `max-w-<n>px` (1200, on a grid of 5px) and the largest padding (its spacing scale ends at `24-5`: 98px).
+	 * Null on a theme that is not a DX theme (Capabilities::is_dx()): its classes are not the catalogue's, and a design keeps its own
+	 * sizes. Null too when the catalogue has no such classes (there is nothing to keep within). `dx_ui_design_system` (array|null:
+	 * max_width, padding in px) changes them, sets bounds on any theme, or returns null to switch the fitting off.
 	 *
 	 * @return array{max_width:int, padding:float}|null
 	 */
@@ -345,7 +349,7 @@ final class Utility_Classes {
 				);
 			}
 		}
-		$system = apply_filters( 'dx_ui_design_system', $found );
+		$system = apply_filters( 'dx_ui_design_system', \DX_UI\Theme\Capabilities::is_dx() ? $found : null );
 
 		return is_array( $system ) && (int) ( $system['max_width'] ?? 0 ) > 0 && (float) ( $system['padding'] ?? 0 ) > 0 ? array(
 			'max_width' => (int) $system['max_width'],
@@ -359,9 +363,12 @@ final class Utility_Classes {
 	 * padding the theme has. The plugin adds classes where the theme has none (`max-w-1280px` beside the theme's `max-w-1200px`), and a
 	 * class of a size the site does not use anywhere else is a new value in its system. Everything that is not a plain px length
 	 * (`clamp()`, %, rem, ch, a keyword) is left as it is, and so is a list that has nothing to fit.
+	 *
+	 * $fluid: the element's layout depends on its width (fluid_grid_in()). Its sizes are the design's, so nothing is fitted: a grid of
+	 * `repeat(auto-fit, minmax(220px, 1fr))` has 5 columns in 1280px and 4 in 1200px.
 	 */
-	public static function fit_system( string $css ): string {
-		if ( stripos( $css, 'max-width' ) === false && stripos( $css, 'padding' ) === false ) {
+	public static function fit_system( string $css, bool $fluid = false ): string {
+		if ( $fluid || ( stripos( $css, 'max-width' ) === false && stripos( $css, 'padding' ) === false ) ) {
 			return $css;
 		}
 		$system = self::system();
@@ -401,6 +408,38 @@ final class Utility_Classes {
 	}
 
 	/**
+	 * Whether a block, or a block inside it at any depth, is a grid whose columns come from its width: one of its attributes or its own
+	 * markup says `repeat(auto-fit, …)` or `repeat(auto-fill, …)` (its CSS, a style it has not had hoisted yet, a Tailwind class such
+	 * as `grid-cols-[repeat(auto-fit,minmax(220px,1fr))]`), or it has core's grid layout of a minimum column width and no set number of
+	 * columns, which core draws with auto-fill. Such a block depends on the width its container gives it, so the container keeps the
+	 * design's sizes (fit_system()). A grid inside a narrower box of its own is counted too: keeping the design's width is never wrong.
+	 *
+	 * @param array<string, mixed> $block A parsed block.
+	 */
+	public static function fluid_grid_in( array $block ): bool {
+		$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+		foreach ( $attrs as $value ) {
+			if ( is_string( $value ) && preg_match( self::FLUID_GRID, $value ) === 1 ) {
+				return true;
+			}
+		}
+		$layout = is_array( $attrs['layout'] ?? null ) ? $attrs['layout'] : array();
+		if ( ( $layout['type'] ?? '' ) === 'grid' && empty( $layout['columnCount'] ) && ! empty( $layout['minimumColumnWidth'] ) ) {
+			return true;
+		}
+		if ( is_string( $block['innerHTML'] ?? null ) && preg_match( self::FLUID_GRID, $block['innerHTML'] ) === 1 ) {
+			return true;
+		}
+		foreach ( (array) ( $block['innerBlocks'] ?? array() ) as $inner ) {
+			if ( is_array( $inner ) && self::fluid_grid_in( $inner ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * The utility classes that can stand in for a declaration list, and what
 	 * is left of it.
 	 *
@@ -408,6 +447,7 @@ final class Utility_Classes {
 	 *  - avoid:       class names never to choose (the page's design names).
 	 *  - avoid_props: longhands never to move (what the page's @keyframes animate).
 	 *  - root_px:     the root font size rem is read at (16).
+	 *  - fluid:       the element's layout depends on its width (fluid_grid_in()): its sizes are not fitted (fit_system()).
 	 *
 	 * The remainder is the list with every covered longhand taken out and the
 	 * rest left as written: untouched declarations keep their exact text and
@@ -420,7 +460,7 @@ final class Utility_Classes {
 	 */
 	public static function match( string $css, array $options = array() ): array {
 		// The sizes a class would be made for stay within the site's design system.
-		$css   = self::fit_system( $css );
+		$css   = self::fit_system( $css, ! empty( $options['fluid'] ) );
 		$none  = array(
 			'classes'   => array(),
 			'remainder' => $css,

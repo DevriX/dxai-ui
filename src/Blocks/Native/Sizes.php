@@ -81,7 +81,8 @@ final class Sizes extends Converter {
 			return null;
 		}
 		$system = Utility_Classes::system();
-		if ( $system === null ) {
+		// A container whose layout depends on its width (an auto-fit grid in it) keeps the design's sizes, its class and its CSS.
+		if ( $system === null || Utility_Classes::fluid_grid_in( $block ) ) {
 			return null;
 		}
 

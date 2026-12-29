@@ -118,12 +118,13 @@ or by the theme, as any page of its own (the default: the theme's header and foo
 
 ### dx_ui_design_system
 
-The bounds of the site's design system, read from the theme's own classes: the widest `max-w-<n>px` it has (on a grid of 5px,
-1200 on american-restoration) and the largest padding it has (its spacing scale ends at `24-5`: 98px). Null when the theme
-has no such classes (no catalogue: there is nothing to keep within). `dx_ui_design_system` (array|null: max_width, padding in
-px) changes them, or returns null to switch the fitting off.
+The bounds of the site's design system, read from the DX catalogue the plugin ships (data/dx-utilities.php), whose classes a DX
+theme has: the widest `max-w-<n>px` (1200, on a grid of 5px) and the largest padding (its spacing scale ends at `24-5`: 98px).
+Null on a theme that is not a DX theme (Capabilities::is_dx()): its classes are not the catalogue's, and a design keeps its own
+sizes. Null too when the catalogue has no such classes (there is nothing to keep within). `dx_ui_design_system` (array|null:
+max_width, padding in px) changes them, sets bounds on any theme, or returns null to switch the fitting off.
 
-- `src/Compiler/Utility_Classes.php:348` — value and arguments: `$found`
+- `src/Compiler/Utility_Classes.php:352` — value and arguments: `\DX_UI\Theme\Capabilities::is_dx() ? $found : null`
 
 ### dx_ui_dx_themes
 

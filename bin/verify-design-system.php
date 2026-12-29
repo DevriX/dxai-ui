@@ -1,16 +1,21 @@
 <?php
 /**
- * The classes the plugin makes for a max-width or a padding keep within the site's design system.
+ * The classes the plugin makes for a max-width or a padding keep within the site's design system, on a DX theme only, and not for a
+ * container whose layout depends on its width.
  *
  *   bash bin/wp-php.sh bin/verify-design-system.php        (or: wp eval-file bin/verify-design-system.php --user=1)
  *
- * The theme's utilities (assets/src/sass/base/_utilities.scss of american-restoration) have a `max-w-<n>px` for every multiple of 5 up to
- * 1200 and a spacing scale that ends at 24.5 (98px). Where the theme has no class the plugin adds its own (`max-w-1280px`): a width the
- * site does not use anywhere else. Reads only; nothing is written. Exit code 1 when a check fails.
+ * The DX catalogue the plugin ships (data/dx-utilities.php) has a `max-w-<n>px` for every multiple of 5 up to 1200 and a spacing scale
+ * that ends at 24.5 (98px). Where the theme has no class the plugin adds its own (`max-w-1280px`): a width the site does not use anywhere
+ * else. On a theme that is not a DX theme there is no design system to keep within, and a container that holds a grid whose columns
+ * come from its width (`repeat(auto-fit, …)`, `repeat(auto-fill, …)`) keeps the design's sizes: 1200px instead of 1280px is a column
+ * fewer. Most checks count the active theme as a DX theme, through `dx_ui_dx_themes`; one section runs without it. Reads only; nothing
+ * is written. Exit code 1 when a check fails.
  *
  * @package DX_UI
  */
 
+use DX_UI\Compiler\Style_Hoister;
 use DX_UI\Compiler\Utility_Classes;
 
 $fail   = 0;
@@ -25,10 +30,13 @@ $expect = static function ( string $what, bool $ok, string $detail = '' ) use ( 
 	}
 };
 $fit = static fn( string $css ): string => Utility_Classes::fit_system( $css );
+// The active theme counts as a DX theme, as a site's own DX theme does through this filter.
+$as_dx = static fn( $themes ): array => array_merge( is_array( $themes ) ? $themes : array(), array( (string) get_stylesheet() ) );
+add_filter( 'dx_ui_dx_themes', $as_dx );
 
 echo "The bounds\n";
 $sys = Utility_Classes::system();
-$expect( 'are read from the theme\'s classes: 1200px wide, 98px of padding', $sys !== null && $sys['max_width'] === 1200 && abs( $sys['padding'] - 98.0 ) < 0.001, wp_json_encode( $sys ) );
+$expect( 'are the DX catalogue\'s: 1200px wide, 98px of padding', $sys !== null && $sys['max_width'] === 1200 && abs( $sys['padding'] - 98.0 ) < 0.001, wp_json_encode( $sys ) );
 
 echo "\nmax-width\n";
 $expect( 'a width above the widest the theme has is that width', $fit( 'max-width:1280px' ) === 'max-width:1200px' );
@@ -90,6 +98,70 @@ $r = $run( $wrap( '<!-- wp:group {"className":"max-w-1280px"} --><div class="wp-
 $expect( 'a block whose tag does not carry the class its attributes name (it was edited) is left as it is', ( $r['counts']['sizes'] ?? 0 ) === 0 && str_contains( $r['content'], 'max-w-1280px' ) );
 $r = $run( $wrap( '<!-- wp:paragraph {"className":"max-w-1500px"} --><p class="max-w-1500px">x</p><!-- /wp:paragraph -->' ) );
 $expect( 'any block with a class list, a paragraph too', str_contains( $r['content'], '<p class="max-w-1200px">' ) && str_contains( $r['content'], '"className":"max-w-1200px"' ), $r['content'] );
+
+echo "\nA container whose layout depends on its width keeps the design's sizes\n";
+// A block with its own CSS, as an import leaves it (the element carries the dxs- class of the CSS).
+$css_box = static function ( string $css, string $inner, string $class = '', array $more = array() ): string {
+	$attrs = array_merge( $class !== '' ? array( 'className' => $class ) : array(), array( 'dxuiCss' => $css ), $more );
+
+	return '<!-- wp:group ' . wp_json_encode( $attrs ) . ' --><div class="wp-block-group' . ( $class !== '' ? ' ' . $class : '' ) . ' ' . Style_Hoister::css_class( $css ) . '">' . $inner . '</div><!-- /wp:group -->';
+};
+$items     = str_repeat( '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->', 5 );
+$container = 'max-width:1280px;margin-left:auto;margin-right:auto';
+$auto_fit  = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px';
+$classes   = static function ( string $markup ): string {
+	return preg_match( '/^<!-- wp:group (\{.*?\}) -->/', $markup, $m ) === 1 ? (string) ( json_decode( $m[1], true )['className'] ?? '' ) : '';
+};
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( $auto_fit, $items ) ) );
+$expect( 'a container around an auto-fit grid keeps its 1280px (max-w-1280px, not the catalogue\'s max-w-1200px)', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( str_replace( 'auto-fit', 'auto-fill', $auto_fit ), $items ) ) );
+$expect( '…and around an auto-fill grid', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( $container, '<!-- wp:group {"className":"grid gap-8 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]"} --><div class="wp-block-group grid gap-8 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">' . $items . '</div><!-- /wp:group -->' ) );
+$expect( '…and around a grid whose columns are a Tailwind class', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( 'padding:0 24px', $css_box( $auto_fit, $items ) ) ) );
+$expect( '…and when the grid is further in (a wrapper between them)', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));max-width:1280px;padding:0 120px', $items ) );
+$expect( '…and a grid that is itself the container keeps its width and its padding', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ) && ! str_contains( $out, '98px' ) && ! str_contains( $out, 'px-24-5' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( 'display:grid;grid-template-columns:repeat(4,1fr);gap:32px', $items ) ) );
+$expect( 'a container around a grid of a set number of columns is fitted as before (max-w-1200px)', str_contains( $classes( $out ), 'max-w-1200px' ) && ! str_contains( $out, 'max-w-1280px' ), $out );
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( 'display:flex;gap:32px', $items ) ) );
+$expect( '…and one around anything else (a row)', str_contains( $classes( $out ), 'max-w-1200px' ) && ! str_contains( $out, 'max-w-1280px' ), $out );
+$expect( 'fit_system() leaves a container that depends on its width as it is, byte for byte', Utility_Classes::fit_system( 'max-width:1280px;padding:0 120px', true ) === 'max-width:1280px;padding:0 120px' );
+$m = Utility_Classes::match( $container, array( 'fluid' => true ) );
+$expect( '…and so does match() told so (the plugin\'s own max-w-1280px)', in_array( 'max-w-1280px', $m['classes'], true ) && ! in_array( 'max-w-1200px', $m['classes'], true ), wp_json_encode( $m ) );
+// Native blocks: a class of an earlier import, and a centred container the Layout converter takes.
+$fluid_grid = '<!-- wp:group {"className":"grid gap-8 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]"} --><div class="wp-block-group grid gap-8 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">' . $items . '</div><!-- /wp:group -->';
+$fluid_box  = static fn( string $class, string $inner, string $extra = '' ) => '<!-- wp:group {"className":"' . $class . '"' . $extra . '} --><div class="wp-block-group ' . $class . '">' . $inner . '</div><!-- /wp:group -->';
+$r = $run( $wrap( $fluid_box( 'max-w-1280px mx-auto px-6', $fluid_grid, $lay ) ) );
+$expect( 'the native pass leaves a max-w-1280px class on a container around an auto-fit grid', str_contains( $r['content'], 'max-w-1280px mx-auto px-6' ) && ! str_contains( $r['content'], 'max-w-1200px' ), $r['content'] );
+$r = $run( $wrap( $fluid_box( 'max-w-1280px mx-auto px-6', $fluid_grid ) ) );
+$expect( '…and a container it makes a constrained layout is 1280px less its padding (1232px, not 1152px)', str_contains( $r['content'], '"contentSize":"1232px"' ) && ! str_contains( $r['content'], 'max-w-1200px' ), $r['content'] );
+$core_grid = static fn( string $layout ) => '<!-- wp:group {"layout":' . $layout . '} --><div class="wp-block-group">' . $items . '</div><!-- /wp:group -->';
+$r = $run( $wrap( $fluid_box( 'max-w-1280px mx-auto px-6', $core_grid( '{"type":"grid","minimumColumnWidth":"14rem"}' ), $lay ) ) );
+$expect( '…and one around core\'s grid of a minimum column width (core draws it with auto-fill)', str_contains( $r['content'], 'max-w-1280px mx-auto px-6' ) && ! str_contains( $r['content'], 'max-w-1200px' ), $r['content'] );
+$r = $run( $wrap( $fluid_box( 'max-w-1280px mx-auto px-6', $core_grid( '{"type":"grid","columnCount":3}' ), $lay ) ) );
+$expect( '…while one around core\'s grid of a set number of columns is fitted as before', str_contains( $r['content'], 'max-w-1200px mx-auto px-6' ), $r['content'] );
+
+echo "\nOn a theme that is not a DX theme nothing is fitted\n";
+remove_filter( 'dx_ui_dx_themes', $as_dx );
+$expect( 'the active theme (' . get_stylesheet() . ') is not a DX theme here', ! \DX_UI\Theme\Capabilities::is_dx() );
+$expect( 'there is no design system to keep within', Utility_Classes::system() === null, wp_json_encode( Utility_Classes::system() ) );
+$ids = array_map( static fn( $c ) => $c->id(), \DX_UI\Blocks\Native\Native_Blocks::converters() );
+$expect( '…so the native Sizes pass is not among the passes', ! in_array( 'sizes', $ids, true ) && in_array( 'layout', $ids, true ), implode( ',', $ids ) );
+$expect( 'a width and a padding are the design\'s, byte for byte', $fit( 'max-width:1280px;padding:0 120px' ) === 'max-width:1280px;padding:0 120px' );
+$m = Utility_Classes::match( $container );
+$expect( 'a 1280px container is the plugin\'s max-w-1280px', in_array( 'max-w-1280px', $m['classes'], true ) && ! in_array( 'max-w-1200px', $m['classes'], true ), wp_json_encode( $m ) );
+$out = Style_Hoister::apply_utilities( $css_box( $container, $css_box( 'display:flex;gap:32px', $items ) ) );
+$expect( '…in an import too', str_contains( $classes( $out ), 'max-w-1280px' ) && ! str_contains( $out, 'max-w-1200px' ), $out );
+$plain = $wrap( $box( 'max-w-1280px mx-auto px-6', $lay ) );
+$r     = $run( $plain );
+$expect( 'the native pass leaves a max-w-1280px class as it is (the page comes back byte for byte)', ( $r['counts']['sizes'] ?? 0 ) === 0 && $r['content'] === $plain, $r['content'] );
+$r = $run( $wrap( $box( 'max-w-1280px mx-auto px-6' ) ) );
+$expect( '…and a centred container of 1280px is a constrained layout of 1280px less its padding', str_contains( $r['content'], '"contentSize":"1232px"' ), $r['content'] );
+add_filter( 'dx_ui_design_system', static fn( $s ) => array( 'max_width' => 1200, 'padding' => 98 ) );
+$expect( 'a site can still set bounds of its own', $fit( 'max-width:1280px' ) === 'max-width:1200px' );
+remove_all_filters( 'dx_ui_design_system' );
+add_filter( 'dx_ui_dx_themes', $as_dx );
 
 echo "\nSwitched off\n";
 add_filter( 'dx_ui_design_system', '__return_null' );

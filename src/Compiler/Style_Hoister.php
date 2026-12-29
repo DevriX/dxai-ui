@@ -585,7 +585,7 @@ final class Style_Hoister {
 			$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 			$css   = is_string( $attrs[ self::ATTR ] ?? null ) ? $attrs[ self::ATTR ] : '';
 			if ( $name !== '' && trim( $css ) !== '' && ! self::guarded( $name, $attrs, $parent ) ) {
-				$match = Utility_Classes::match( $css, self::block_options( $state['utilities'], $attrs ) );
+				$match = Utility_Classes::match( $css, self::block_options( $state['utilities'], $attrs, $block, $css ) );
 				if ( $match['classes'] !== array() ) {
 					$new = self::with_utilities( $block, $attrs, $css, $match );
 					if ( $new !== null ) {
@@ -714,11 +714,18 @@ final class Style_Hoister {
 	 * would become the important `d-none`, which no display the runtime sets
 	 * inline (rxShow) can beat. Left in the dxs- rule, it can.
 	 *
+	 * And `fluid` for a block whose layout depends on its width, a grid of auto-fit or auto-fill columns in it or inside it
+	 * (Utility_Classes::fluid_grid_in()): its max-width and padding stay the design's, not the design system's.
+	 *
 	 * @param array<string, mixed> $options
 	 * @param array<string, mixed> $attrs
+	 * @param array<string, mixed> $block The parsed block, with its inner blocks.
 	 * @return array<string, mixed>
 	 */
-	private static function block_options( array $options, array $attrs ): array {
+	private static function block_options( array $options, array $attrs, array $block = array(), string $css = '' ): array {
+		if ( $block !== array() && preg_match( '/max-width|padding/i', $css ) === 1 && Utility_Classes::fluid_grid_in( $block ) ) {
+			$options['fluid'] = true;
+		}
 		if ( is_array( $attrs['dxuiData'] ?? null ) && isset( $attrs['dxuiData']['data-dxui-portal'] ) ) {
 			$options['avoid_props'] = array_merge( (array) ( $options['avoid_props'] ?? array() ), array( 'display' ) );
 		}
@@ -931,7 +938,7 @@ final class Style_Hoister {
 				// What a theme utility declares exactly becomes that class.
 				$utilities = array();
 				if ( $state['utilities'] !== null && ! self::guarded( $name, $attrs, $parent ) ) {
-					$match = Utility_Classes::match( $css, self::block_options( $state['utilities'], $attrs ) );
+					$match = Utility_Classes::match( $css, self::block_options( $state['utilities'], $attrs, $block, $css ) );
 					if ( $match['classes'] !== array() ) {
 						$utilities          = $match['classes'];
 						$css                = $match['remainder'];
