@@ -73,7 +73,11 @@ $var  = static fn( string $t ) => 'var(--dxui-' . $t . ')';
 $wrap = static fn( string $inner ) => '<!-- wp:group --><div class="wp-block-group">' . $inner . '</div><!-- /wp:group -->';
 
 echo "The blocks\n";
+// The order on a DX theme, where every converter is there: on a theme that is not a DX theme a design keeps its sizes, and Sizes is not.
+$as_dx = static fn( $themes ): array => array_merge( is_array( $themes ) ? $themes : array(), array( (string) get_stylesheet() ) );
+add_filter( 'dx_ui_dx_themes', $as_dx );
 $conv = array_map( static fn( $c ) => $c->id(), Native_Blocks::converters() );
+remove_filter( 'dx_ui_dx_themes', $as_dx );
 $expect( 'the converter runs after the text colours and before the sizes', in_array( 'background-color', $conv, true ) && array_search( 'background-color', $conv, true ) > array_search( 'text-color', $conv, true ) && array_search( 'background-color', $conv, true ) < array_search( 'sizes', $conv, true ), implode( ',', $conv ) );
 $r = $run( $wrap( $g( 'px-6 bg-dxui-neutral-96 py-10' ) ) );
 $q = $only( $r['content'] )['innerBlocks'][0] ?? array();

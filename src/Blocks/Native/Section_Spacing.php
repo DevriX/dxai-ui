@@ -75,7 +75,7 @@ final class Section_Spacing extends Style_Harmony {
 					$own[] = 'padding-bottom:' . $dom['bottom'];
 				}
 				$class = implode( ' ', array_merge( $sig['rest_class'], $dom['mine_class'] ) );
-				$css   = Utility_Classes::fit_system( implode( ';', array_merge( $rest, $own ) ) );
+				$css   = Utility_Classes::fit_system( implode( ';', array_merge( $rest, $own ) ), Utility_Classes::fluid_grid_in( $block ) );
 				$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 				if ( $class === trim( (string) ( $attrs['className'] ?? '' ) ) && $css === trim( (string) ( $attrs['dxuiCss'] ?? '' ) ) ) {
 					return null;

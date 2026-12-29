@@ -233,7 +233,7 @@ final class Library_Style extends Style_Harmony {
 			$put[] = 'padding-bottom:' . $dom['bottom'];
 		}
 		$class = implode( ' ', array_merge( array_values( array_diff( $tokens, $own ) ), $dom['mine_class'] ) );
-		$css   = Utility_Classes::fit_system( implode( ';', array_filter( array( trim( (string) ( $attrs['dxuiCss'] ?? '' ), '; ' ), implode( ';', $put ) ) ) ) );
+		$css   = Utility_Classes::fit_system( implode( ';', array_filter( array( trim( (string) ( $attrs['dxuiCss'] ?? '' ), '; ' ), implode( ';', $put ) ) ) ), Utility_Classes::fluid_grid_in( $section ) );
 
 		return self::restyle( $section, $class, $css ) ?? $whole;
 	}
@@ -1378,6 +1378,6 @@ final class Library_Style extends Style_Harmony {
 		}
 		$block['innerHTML'] = implode( '', array_filter( (array) $block['innerContent'], 'is_string' ) );
 
-		return self::restyle( $block, $class, Utility_Classes::fit_system( $css ) ) ?? $whole;
+		return self::restyle( $block, $class, Utility_Classes::fit_system( $css, Utility_Classes::fluid_grid_in( $block ) ) ) ?? $whole;
 	}
 }
