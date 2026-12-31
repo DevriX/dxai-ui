@@ -93,7 +93,8 @@ echo 'design_css=' . ( str_contains( $excerpt, '.rv-header' ) && str_contains( $
 
 // A file-based router's pages, each at the address its path says (Lovable_Connector::route_segments()): nested folders and dotted
 // names are segments, a route with a parameter, the catch-all, a pathless layout and the not-found page are no pages, and the page
-// `/` only redirects to is the Home. Archives made here, in the temp folder, and removed again.
+// `/` only redirects to is the Home — and only `/`'s: a page another route redirects to keeps its own address. Archives made here,
+// in the temp folder, and removed again.
 if ( class_exists( 'ZipArchive' ) ) {
 	$tmp_dir = trailingslashit( get_temp_dir() ) . 'dxui-lovable-routes-' . wp_generate_password( 6, false, false );
 	wp_mkdir_p( $tmp_dir );
@@ -144,11 +145,24 @@ if ( class_exists( 'ZipArchive' ) ) {
 		)
 	);
 	echo 'routes_redirect_home=' . ( str_starts_with( $moved['routes/about/index.tsx'] ?? '', '/ ' ) && ( $moved['routes/pricing/index.tsx'] ?? '' ) === '/pricing Pricing' ? 'ok' : 'fail ' . wp_json_encode( $moved ) ) . PHP_EOL;
+	// An old address kept for its links, and a section's index sent on to its first page: neither makes its target the Home.
+	$kept = $routes(
+		'redirect-elsewhere',
+		array(
+			'src/routes/index.tsx'         => $page_of( 'Home' ),
+			'src/routes/contact.tsx'       => $page_of( 'Contact' ),
+			'src/routes/old-contact.tsx'   => "export const Route = createFileRoute('/old-contact')({ beforeLoad: () => { throw redirect({ to: \"/contact\" }); } });\n",
+			'src/routes/services/index.tsx' => "export const Route = createFileRoute('/services/')({ beforeLoad: () => { throw redirect({ to: \"/services/water\" }); } });\n",
+			'src/routes/services/water.tsx' => $page_of( 'Water' ),
+		)
+	);
+	echo 'routes_redirect_elsewhere=' . ( ( $kept['routes/contact.tsx'] ?? '' ) === '/contact Contact' && ( $kept['routes/services/water.tsx'] ?? '' ) === '/services/water Water' && str_starts_with( $kept['routes/index.tsx'] ?? '', '/ ' ) ? 'ok' : 'fail ' . wp_json_encode( $kept ) ) . PHP_EOL;
+	echo 'routes_redirect_one_home=' . ( 1 === count( array_filter( $kept, static fn( string $row ): bool => str_starts_with( $row, '/ ' ) ) ) && count( $kept ) === count( array_unique( array_map( static fn( string $row ): string => strtok( $row, ' ' ), $kept ) ) ) ? 'ok' : 'fail ' . wp_json_encode( $kept ) ) . PHP_EOL;
 	if ( is_dir( $tmp_dir ) ) {
 		rmdir( $tmp_dir );
 	}
 } else {
-	echo "routes=not here (no ZipArchive: the five route checks did not run)\n";
+	echo "routes=not here (no ZipArchive: the seven route checks did not run)\n";
 }
 
 if ( $zip_path === '' ) {

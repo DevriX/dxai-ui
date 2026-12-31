@@ -377,13 +377,19 @@ final class Lovable_Connector {
 	}
 
 	/**
-	 * Where a route that only redirects sends the visitor (`redirect({ to: "/about" })`), without its slashes; '' when none does.
+	 * Where the route `/` sends the visitor when it only redirects (`redirect({ to: "/about" })`), without its slashes; '' when it
+	 * does not. Only `/`: another route that only redirects — an old address kept for its links (`/old-contact` to `/contact`), a
+	 * section's index sent on to its first page — says nothing of the Home, and taking its target made that page the Home: it lost
+	 * its own address, and stood at `/` with the real Home.
 	 *
 	 * @param array<string, string> $components
 	 * @param array<int, string>    $paths
 	 */
 	private function redirect_target( array $components, array $paths ): string {
 		foreach ( $paths as $path ) {
+			if ( $this->slug_from_path( $path ) !== '/' ) {
+				continue;
+			}
 			$body = (string) ( $components[ $path ] ?? '' );
 			if ( ! $this->renders_markup( $body )
 				&& preg_match( '/redirect\(\s*\{[^}]*\bto:\s*["\']([^"\']+)["\']/', $body, $m ) ) {
