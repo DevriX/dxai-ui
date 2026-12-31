@@ -26,6 +26,7 @@ use DX_UI\Structures\Page_Scope;
  *                             the Home's, or not used), `undo` the last run, or `put_back` one page of it.
  *                             Each page of `wanted` may carry the arrangement a person gave it: `shuffle`, `recipe` and `locks`, as `plan` returned them,
  *                             and the address a menu gave it (`path`, with the menu item it is from, `item`): the page is made there.
+ *                             `build`, `undo` and `put_back` are one request at a time a design: another meanwhile is answered 409.
  *                             GET also answers `menu`: the pages the design's header menu names, with their addresses (Menu_Pages).
  */
 final class Team_Pages_Controller {
@@ -165,6 +166,22 @@ final class Team_Pages_Controller {
 		if ( ! Design_Attach::is_design( $design ) || ! current_user_can( 'edit_post', $design ) ) {
 			return new \WP_Error( 'dx_ui_team_design', __( 'That is not an imported design.', 'dx-ui' ), array( 'status' => 404 ) );
 		}
+		// Making the pages, and giving them back, is one request at a time a design (Team_Run::hold()); a plan or an estimate writes nothing.
+		$writes = ! in_array( (string) $request->get_param( 'action' ), array( 'plan', 'estimate' ), true );
+		if ( $writes && ! Team_Run::hold( $design ) ) {
+			return new \WP_Error( 'dx_ui_team_busy', __( 'The pages of this design are being made or given back in another request. Try again when it has finished.', 'dx-ui' ), array( 'status' => 409 ) );
+		}
+		try {
+			return $this->act( $request, $design );
+		} finally {
+			if ( $writes ) {
+				Team_Run::release( $design );
+			}
+		}
+	}
+
+	/** What run() was asked, for a design it has checked (and holds, when the action writes). */
+	private function act( \WP_REST_Request $request, int $design ): \WP_REST_Response|\WP_Error {
 		$wanted = array();
 		foreach ( (array) $request->get_param( 'wanted' ) as $row ) {
 			if ( is_array( $row ) ) {

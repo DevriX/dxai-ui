@@ -156,7 +156,11 @@ function CrawlPanel( { crawl, engine, entry, now } ) {
 								total
 							) }
 						</span>
-						<span>{ sprintf( /* translators: %d: pages created */ _n( '%d created', '%d created', p.created || 0, 'dx-ui' ), p.created || 0 ) }</span>
+						{ /* `created` counts every page saved so far; `pages_updated` those of them an earlier import had made. */ }
+						<span>{ sprintf( /* translators: %d: pages created */ _n( '%d created', '%d created', Math.max( 0, ( p.created || 0 ) - ( p.pages_updated || 0 ) ), 'dx-ui' ), Math.max( 0, ( p.created || 0 ) - ( p.pages_updated || 0 ) ) ) }</span>
+						{ p.pages_updated > 0 && (
+							<span>{ sprintf( /* translators: %d: pages updated */ _n( '%d updated', '%d updated', p.pages_updated, 'dx-ui' ), p.pages_updated ) }</span>
+						) }
 						{ p.ai !== false && (
 							<span>
 								{ ! p.engine || p.engine === 'design'
@@ -201,6 +205,7 @@ function CrawlPanel( { crawl, engine, entry, now } ) {
 								<span className="dxui-crawl__state">
 									{ {
 										created: __( 'created', 'dx-ui' ),
+										updated: __( 'updated', 'dx-ui' ),
 										done: __( 'done', 'dx-ui' ),
 										skipped: row.reason === 'edited' ? __( 'kept — edited since the last import', 'dx-ui' ) : ( row.reason === 'home' ? __( 'the home page', 'dx-ui' ) : __( 'skipped', 'dx-ui' ) ),
 										error: row.message || __( 'failed', 'dx-ui' ),

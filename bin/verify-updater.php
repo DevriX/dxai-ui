@@ -3,8 +3,8 @@
  * Updates from the plugin's GitHub releases (Update\Github_Updater), against releases made up for the purpose: GitHub's API
  * and wordpress.org's update check are answered by `pre_http_request`, nothing is fetched. Checks which release is offered on
  * the stable and the beta channel, what does not count (a draft, a tag that is no version, a release without its ZIP, an older
- * version), an API that fails, the cache, the switch, "View details", and WordPress' own update check through the header's
- * Update URI. The site's update transient is put back as it was.
+ * version), an API that fails, the cache, the switch, "View details", the ZIP installed only as GitHub lists it (its SHA-256,
+ * through WordPress' own download), and WordPress' own update check through the header's Update URI. The site's update transient is put back as it was.
  *
  *   wp eval-file bin/verify-updater.php --user=1
  *
@@ -173,6 +173,62 @@ $info = Github_Updater::details( false, 'plugin_information', (object) array( 's
 $expect( 'this plugin\'s details: the version, the ZIP, what it needs', is_object( $info ) && $info->version === '99.0.0' && $info->download_link === 'https://github.com/DevriX/dxai-ui/releases/download/v99.0.0/dx-ui-99.0.0.zip' && $info->requires_php === '8.2' );
 $expect( 'the release\'s notes, escaped', is_object( $info ) && str_contains( $info->sections['changelog'], 'Fixed things.' ) && ! str_contains( $info->sections['changelog'], '<script>' ) );
 $expect( 'another plugin\'s details are left alone', Github_Updater::details( false, 'plugin_information', (object) array( 'slug' => 'akismet' ) ) === false && Github_Updater::details( false, 'query_plugins', (object) array( 'slug' => 'dx-ui' ) ) === false );
+
+echo "\nThe ZIP is installed only when it is the file GitHub lists\n";
+require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+$bytes   = 'PK a release ZIP made up for the check ' . wp_generate_password( 12, false );
+$sum     = hash( 'sha256', $bytes );
+$served  = $bytes;
+$fetched = array();
+$tmp     = '';
+// The ZIP itself, served here: written to the file download_url() streams it to.
+$serve = static function ( $pre, $args, $url ) use ( &$served, &$fetched, &$tmp ) {
+	if ( ! str_contains( (string) $url, '/releases/download/' ) ) {
+		return $pre;
+	}
+	$fetched[] = (string) $url;
+	$tmp       = (string) ( $args['filename'] ?? '' );
+	if ( ! empty( $args['stream'] ) && $tmp !== '' ) {
+		file_put_contents( $tmp, $served ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- download_url()'s own temp file.
+	}
+	return array(
+		'headers'  => array(),
+		'body'     => $served,
+		'response' => array( 'code' => 200, 'message' => 'OK' ),
+		'cookies'  => array(),
+		'filename' => $tmp !== '' ? $tmp : null,
+	);
+};
+add_filter( 'pre_http_request', $serve, 9, 3 );
+$package  = 'https://github.com/DevriX/dxai-ui/releases/download/v99.0.0/dx-ui-99.0.0.zip';
+$releases = array( $release( '99.0.0', array( 'assets' => array( $asset( '99.0.0' ) + array( 'digest' => 'sha256:' . strtoupper( $sum ) ) ) ) ) );
+$fresh();
+// Called only where the updater has them: before the check it had neither, and its download is what is checked then.
+$digest   = static fn( string $p ): string => method_exists( Github_Updater::class, 'digest' ) ? Github_Updater::digest( $p ) : 'none';
+$download = static fn( $reply, string $p ) => method_exists( Github_Updater::class, 'download' ) ? Github_Updater::download( $reply, $p ) : 'none';
+$expect( 'the SHA-256 GitHub lists for the ZIP is read with the releases', $digest( $package ) === $sum, $digest( $package ) );
+$upgrader = new Plugin_Upgrader( new Automatic_Upgrader_Skin() );
+$got      = $upgrader->download_package( $package );
+$expect( 'the ZIP GitHub lists is downloaded, through WordPress\'s own download, once', is_string( $got ) && is_file( $got ) && hash_file( 'sha256', $got ) === $sum && array( $package ) === $fetched, is_wp_error( $got ) ? $got->get_error_message() : wp_json_encode( $fetched ) );
+if ( is_string( $got ) && is_file( $got ) ) {
+	wp_delete_file( $got );
+}
+$served  = $bytes . ' changed on the way';
+$fetched = array();
+$got     = $upgrader->download_package( $package );
+$expect( 'one that is not is not installed: the update stops and says why', is_wp_error( $got ) && 'dx_ui_update_checksum' === $got->get_error_code() && str_contains( $got->get_error_message(), $sum ), is_wp_error( $got ) ? $got->get_error_message() : (string) $got );
+$expect( '…and the file downloaded is deleted', $tmp !== '' && ! file_exists( $tmp ), $tmp );
+if ( is_string( $got ) && is_file( $got ) ) {
+	wp_delete_file( $got );
+}
+$served   = $bytes;
+$releases = array( $release( '99.0.0' ) );
+$fresh();
+$fetched = array();
+$expect( 'a release GitHub lists no SHA-256 for is left to WordPress, as before', false === $download( false, $package ) && array() === $fetched );
+$expect( 'another plugin\'s package is left alone', false === $download( false, 'https://downloads.wordpress.org/plugin/akismet.zip' ) && array() === $fetched );
+$expect( 'what another filter answered is kept', '/tmp/another.zip' === $download( '/tmp/another.zip', $package ) );
+remove_filter( 'pre_http_request', $serve, 9 );
 
 echo "\nWordPress' own update check, through the header's Update URI\n";
 $data = get_plugin_data( DX_UI_FILE, false, false );

@@ -2,6 +2,7 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 import { useEffect, useState } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 import { Button, Notice, Spinner } from '@wordpress/components';
+import { askWhenFree } from '../importFlow';
 
 /*
  * The two-click way to a site (docs/PLAN-NETWORK-PAGES.md, section 7 and decisions 7–9): drop the design, then
@@ -100,7 +101,8 @@ export function QuickPlan( { plan, canCrawl, crawlWanted, crawlCount, pagesEngin
 		<section className="dxui-stage-card dxui-quick">
 			<h3 className="dxui-step-title">{ __( 'Your new site', 'dx-ui' ) }</h3>
 			<p className="dxui-muted">
-				{ sprintf( /* translators: %d: sections read in the design */ _n( 'The design is read: %d section. This is what will be made.', 'The design is read: %d sections. This is what will be made.', sections, 'dx-ui' ), sections ) }
+				{ /* The pieces the import places (the header, the footer, the sections), not the sections the design's document reads after it. */ }
+				{ sprintf( /* translators: %d: pieces of the design (its header, footer and sections) */ _n( 'The design is read: %d piece (its header, footer and sections). This is what will be made.', 'The design is read: %d pieces (its header, footer and sections). This is what will be made.', sections, 'dx-ui' ), sections ) }
 			</p>
 			<ul className="dxui-quick__plan">
 				{ lines.map( ( l ) => (
@@ -122,10 +124,10 @@ export function QuickPlan( { plan, canCrawl, crawlWanted, crawlCount, pagesEngin
  * The pages the menu names, when the old site they would come from is not known: made from the Home's own sections in the
  * order the network's pages have (Pages\Team_Pages, recipe `network`), each with its own words (`words` `write`: the AI chosen
  * in Settings, or its own lines left for a person) — one page a request, so a host that ends a request after a minute never
- * cuts one in half.
+ * cuts one in half. A page asked for while another request still makes the design's pages waits for it (askWhenFree()).
  */
 export function MenuPagesRun( { home, onDone } ) {
-	const [ state, setState ] = useState( { phase: 'reading', at: 0, of: 0, now: '', done: [], error: '' } );
+	const [ state, setState ] = useState( { phase: 'reading', at: 0, of: 0, now: '', waiting: false, done: [], error: '' } );
 	useEffect( () => {
 		if ( ( state.phase === 'done' || state.phase === 'none' ) && onDone ) {
 			onDone();
@@ -137,7 +139,7 @@ export function MenuPagesRun( { home, onDone } ) {
 			try {
 				const info = await apiFetch( { path: '/dx-ui/v1/team-pages?design=' + home } );
 				const rows = ( ( info && info.menu && info.menu.pages ) || [] ).filter( ( r ) => ! r.exists || r.mine );
-				const s = { phase: rows.length ? 'making' : 'none', at: 0, of: rows.length, now: '', done: [], error: '' };
+				const s = { phase: rows.length ? 'making' : 'none', at: 0, of: rows.length, now: '', waiting: false, done: [], error: '' };
 				if ( live ) {
 					setState( { ...s } );
 				}
@@ -148,15 +150,28 @@ export function MenuPagesRun( { home, onDone } ) {
 					s.now = row.title;
 					setState( { ...s } );
 					try {
-						const res = await apiFetch( {
-							path: '/dx-ui/v1/team-pages',
-							method: 'POST',
-							data: { action: 'build', design: home, wanted: [ { type: row.type, title: row.title, path: row.path, item: row.item } ], recipe: 'network', words: 'write', library: 'fill' },
-						} );
+						const res = await askWhenFree(
+							() => apiFetch( {
+								path: '/dx-ui/v1/team-pages',
+								method: 'POST',
+								data: { action: 'build', design: home, wanted: [ { type: row.type, title: row.title, path: row.path, item: row.item } ], recipe: 'network', words: 'write', library: 'fill' },
+							} ),
+							{
+								wait: ( ms ) => new Promise( ( resolve ) => setTimeout( resolve, ms ) ),
+								live: () => live,
+								onWait: () => {
+									if ( ! s.waiting && live ) {
+										s.waiting = true;
+										setState( { ...s } );
+									}
+								},
+							}
+						);
 						( res.pages || [] ).forEach( ( p ) => s.done.push( p ) );
 					} catch ( e ) {
 						s.done.push( { id: 0, title: row.title, error: e.message } );
 					}
+					s.waiting = false;
 					s.at++;
 					if ( live ) {
 						setState( { ...s } );
@@ -186,9 +201,10 @@ export function MenuPagesRun( { home, onDone } ) {
 			{ state.phase !== 'done' && (
 				<p>
 					<Spinner />
-					{ state.phase === 'reading'
-						? __( 'Reading the menu…', 'dx-ui' )
-						: sprintf( /* translators: 1: pages made, 2: pages in all, 3: the page being made */ __( '%1$d of %2$d made; now %3$s…', 'dx-ui' ), state.at, state.of, state.now ) }
+					{ state.phase === 'reading' && __( 'Reading the menu…', 'dx-ui' ) }
+					{ state.phase !== 'reading' && ( state.waiting
+						? sprintf( /* translators: 1: pages made, 2: pages in all, 3: the page waiting */ __( '%1$d of %2$d made; %3$s waits for another request that is still making this design’s pages…', 'dx-ui' ), state.at, state.of, state.now )
+						: sprintf( /* translators: 1: pages made, 2: pages in all, 3: the page being made */ __( '%1$d of %2$d made; now %3$s…', 'dx-ui' ), state.at, state.of, state.now ) ) }
 				</p>
 			) }
 			{ state.error && <Notice status="warning" isDismissible={ false }>{ state.error }</Notice> }
@@ -222,10 +238,14 @@ export function MenuPagesRun( { home, onDone } ) {
 
 /**
  * The pages the import of this archive makes from now on are drafts, until the person has seen the whole site and chosen
- * (Network\Site_Review); another import's pages are not held.
+ * (Network\Site_Review); another import's pages are not held. Resolves to whether they are held: when not, the import must not
+ * go on, or its pages would be published unseen.
  */
 export function holdNewPages( archive ) {
-	return apiFetch( { path: '/dx-ui/v1/site-review', method: 'POST', data: { action: 'hold', archive: archive || '' } } ).catch( () => null );
+	return apiFetch( { path: '/dx-ui/v1/site-review', method: 'POST', data: { action: 'hold', archive: archive || '' } } ).then(
+		() => true,
+		() => false
+	);
 }
 
 // The kinds the network's pages are told apart by (Network_Model::kind_of()); another kind is shown as its own words.

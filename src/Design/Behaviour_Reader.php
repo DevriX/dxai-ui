@@ -15,9 +15,10 @@ use DX_UI\Blocks\Assets;
  * The compiler writes a design's behaviour into the markup as marks the page runtime (Compiler\Motion_Runtime) reads: a state's
  * triggers (`dxui-toggle-<state>[--<value>]`, with `data-dxui-set`, `-step`, `-clamp`, `-init`, `-mode`, `-hover`), its projections
  * (`dxui-cls-…` with `data-dxui-on`/`-off` class lists, `dxui-on-…`/`dxui-off-…` panels, `data-dxui-text-<state>` word maps,
- * `data-dxui-disabled`, the aria the trigger carries), its other drivers (`data-dxui-scroll`, `data-dxui-outside`, `data-dxui-any`), and
- * beside the states the things the runtime does on its own: sections that reveal on approach, numbers that count up, the Radix
- * components by their ARIA, portals, two hand-coded families (rv-hero, rv-mbp), rails, the video facade, icons.
+ * `data-dxui-attr-<state>` attribute maps, `data-dxui-disabled`, the aria the trigger carries), its other drivers
+ * (`data-dxui-scroll`, `data-dxui-outside`, `data-dxui-any`), and beside the states the things the runtime does on its own:
+ * sections that reveal on approach, numbers that count up, the Radix components by their ARIA, portals, two hand-coded families
+ * (rv-hero, rv-mbp), rails, the video facade, icons.
  *
  * This reads them back into the design's document (phase 3а of docs/PLAN-ARCHITECTURE.md): one row per state — its kind, its starting
  * value, its values, what drives it and what it projects — and one row per kind of the rest, each saying whether the Interactivity API
@@ -58,6 +59,7 @@ final class Behaviour_Reader {
 		'classes'  => 'data-wp-bind--class',
 		'panels'   => 'data-wp-bind--hidden and data-wp-style--grid-template-rows',
 		'text'     => 'data-wp-text',
+		'attrs'    => 'the store sets them',
 		'disabled' => 'data-wp-bind--disabled',
 		'aria'     => 'data-wp-bind--aria-expanded',
 	);
@@ -88,6 +90,7 @@ final class Behaviour_Reader {
 						'classes'  => 0,
 						'panels'   => 0,
 						'text'     => 0,
+						'attrs'    => 0,
 						'disabled' => 0,
 						'aria'     => 0,
 					),
@@ -164,6 +167,10 @@ final class Behaviour_Reader {
 					$s = substr( $key, strlen( 'data-dxui-text-' ) );
 					$state( $s );
 					++$states[ $s ]['projections']['text'];
+				} elseif ( str_starts_with( $key, 'data-dxui-attr-' ) ) {
+					$s = substr( $key, strlen( 'data-dxui-attr-' ) );
+					$state( $s );
+					++$states[ $s ]['projections']['attrs'];
 				}
 			}
 			if ( isset( $attrs['data-dxui-disabled'] ) && preg_match( '/^([A-Za-z_$][\w$]*):(.*)$/', (string) $attrs['data-dxui-disabled'], $m ) === 1 ) {

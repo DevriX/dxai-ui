@@ -282,19 +282,30 @@ final class Footer_Widgets {
 	}
 
 	/**
-	 * The posts of the stored footer's design that show it: its page and the
-	 * pages rendered in its scope (crawled pages) whose content holds the
-	 * footer block — not in the trash, not revisions. Nothing else ties a
-	 * design to the widget areas, so when none is left the areas are free
-	 * for the next design, and when some are, a design taking the areas owes
-	 * those pages their footer (Structure_Repository::hand_back_footer()).
-	 * An ordinary page or template someone put the block on is not the
-	 * design's: it shows whichever footer the site has.
+	 * The posts of the stored footer's design that show it — not in the trash,
+	 * not revisions: its page and the pages rendered in its scope (crawled
+	 * pages) or drawn with its Home's footer (a multi-page design's pages,
+	 * Page_Chrome::adopted()), each one whose content holds the footer block
+	 * or that is drawn with the site footer though its content holds no
+	 * footer (a design's page keeps its body only: Page_Chrome::footer_markup()).
+	 * Nothing else ties a design to the widget areas, so when none is left the
+	 * areas are free for the next design, and when some are, a design taking
+	 * the areas owes those pages their footer
+	 * (Structure_Repository::hand_back_footer()). An ordinary page or template
+	 * someone put the block on is not the design's: it shows whichever footer
+	 * the site has.
+	 *
+	 * Only the pages with the block in their content were found: no page of a
+	 * design imported since pages keep their body only holds it, so a design
+	 * that took the widget areas gave none of them their footer back, and they
+	 * were drawn with no footer at all (their own part had gone to the trash
+	 * when their design installed its footer).
 	 *
 	 * @param array<string, mixed>|null $record Footer_Template::get(); null reads it.
+	 * @param int                       $limit  Stop at this many (0: all) — whether there is any.
 	 * @return array<int, int> Post ids, ascending.
 	 */
-	public static function holders( ?array $record = null ): array {
+	public static function holders( ?array $record = null, int $limit = 0 ): array {
 		global $wpdb;
 
 		$record = $record ?? Footer_Template::get();
@@ -303,22 +314,37 @@ final class Footer_Widgets {
 		if ( $record === array() || ( $page < 1 && $scope < 1 ) ) {
 			return array();
 		}
-		$ids = (array) $wpdb->get_col(
+		$rows = (array) $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT DISTINCT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s
-				WHERE p.post_content LIKE %s
-				AND p.post_type NOT IN ('revision','wp_template','wp_template_part','wp_block','wp_navigation','nav_menu_item')
+				"SELECT DISTINCT p.ID AS id, ( p.post_content LIKE %s ) AS held FROM {$wpdb->posts} p
+				LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s
+				LEFT JOIN {$wpdb->postmeta} c ON c.post_id = p.ID AND c.meta_key = %s
+				WHERE p.post_type NOT IN ('revision','wp_template','wp_template_part','wp_block','wp_navigation','nav_menu_item')
 				AND p.post_status IN ('publish','future','draft','pending','private')
-				AND ( p.ID = %d OR m.meta_value = %s )
+				AND ( p.ID = %d OR m.meta_value = %s OR c.meta_value LIKE %s )
 				ORDER BY p.ID ASC",
-				\DX_UI\Structures\Page_Scope::META,
 				'%' . $wpdb->esc_like( '<!-- wp:' . Site_Footer_Block::NAME ) . '%',
+				\DX_UI\Structures\Page_Scope::META,
+				Page_Chrome::SITE_CHROME_META,
 				$page,
-				(string) $scope
-			)
+				(string) $scope,
+				// adopt_site_chrome() stores array( 'home' => <id>, … ), serialized.
+				'%' . $wpdb->esc_like( 's:4:"home";i:' . max( $scope, 0 ) . ';' ) . '%'
+			),
+			ARRAY_A
 		);
+		$ids = array();
+		foreach ( $rows as $row ) {
+			$id = (int) ( $row['id'] ?? 0 );
+			if ( $id > 0 && ( (int) ( $row['held'] ?? 0 ) === 1 || Page_Chrome::draws_site_footer( $id ) ) ) {
+				$ids[] = $id;
+				if ( $limit > 0 && count( $ids ) >= $limit ) {
+					break;
+				}
+			}
+		}
 
-		return array_map( 'intval', $ids );
+		return $ids;
 	}
 
 	/**

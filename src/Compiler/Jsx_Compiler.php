@@ -306,6 +306,14 @@ final class Jsx_Compiler {
 	private bool $in_style_expr = false;
 
 	/**
+	 * Inside a <style> or <script>: text and values are written as they are,
+	 * not HTML-escaped (raw_text()), since a browser reads those elements'
+	 * text without decoding it. `.hero > .title` came out as `.hero &gt;
+	 * .title`, a selector that matches nothing.
+	 */
+	private bool $raw_text = false;
+
+	/**
 	 * The design's own stylesheet, for deciding whether a projected class is
 	 * real.
 	 *
@@ -341,6 +349,35 @@ final class Jsx_Compiler {
 
 	/** The window of the list the .map() being read renders: every item is kept, with the values of the state that show it. */
 	private ?array $window_map = null;
+
+	/**
+	 * Items the component shows by an index a state holds: name => the list it is picked from, the state, and what its copies
+	 * need (picked_items()). `const d = DELIVERABLES[active]` is one, with a tab per item that calls `setActive(i)`.
+	 *
+	 * @var array<string, array{source:string, state:string, list:array<int, mixed>, derive?:array<int, array{kind:string, lhs:string, rhs:string}>, aliases?:array<int, string>, follows?:array<int, string>, unsafe?:array<int, string>, controls?:array<int, string>}>
+	 */
+	private array $picks = array();
+
+	/**
+	 * Where the panels of each picked state start in the component's JSX: the JSX the offsets are in, and offset => the state
+	 * (pick_panels_of()).
+	 *
+	 * @var array{src:string, at:array<int, string>}
+	 */
+	private array $pick_panels = array(
+		'src' => '',
+		'at'  => array(),
+	);
+
+	/**
+	 * The states whose panel's copies are being written: a copy is not copied again. Another state's panel inside one is.
+	 *
+	 * @var array<string, bool>
+	 */
+	private array $in_pick = array();
+
+	/** The most items a picked panel is written for; a longer list keeps its starting item only. */
+	private const PICK_MAX = 24;
 
 	/**
 	 * States some handler prop actually assigns, for this component render.
@@ -533,6 +570,12 @@ final class Jsx_Compiler {
 		$this->state_init    = array();
 		$this->windows       = array();
 		$this->window_map    = null;
+		$this->picks         = array();
+		$this->pick_panels   = array(
+			'src' => '',
+			'at'  => array(),
+		);
+		$this->in_pick       = array();
 		$this->unresolved    = array();
 		$this->load_file( $source );
 		$this->load_imports( $source, $files );
@@ -1142,11 +1185,22 @@ final class Jsx_Compiler {
 			return array();
 		}
 
-		$nodes = $this->section_level( $root );
-
-		$out = array();
-		foreach ( $nodes as $node ) {
-			$markup = (string) $dom->saveHTML( $node );
+		/*
+		 * A <style> written beside the page's bands, not inside one, was
+		 * dropped with the empty boxes (it has no words), and its rules with
+		 * it. It goes into the first band kept, where the converter takes it
+		 * into the design's CSS as it does a band's own <style>.
+		 */
+		$styles = array();
+		$nodes  = array();
+		foreach ( $this->section_level( $root ) as $node ) {
+			if ( strtolower( $node->nodeName ) === 'style' ) {
+				$styles[] = $node;
+			} else {
+				$nodes[] = $node;
+			}
+		}
+		$markup_of = function ( \DOMElement $node ) use ( $dom ): string {
 			/*
 			 * libxml lower-cases every attribute name on the way in, and SVG is
 			 * case-sensitive: `viewBox` came out as `viewbox` and `strokeWidth`
@@ -1155,8 +1209,12 @@ final class Jsx_Compiler {
 			 * one place the round trip happens, so the section markup and
 			 * `source_html` both carry the spelling the design wrote.
 			 */
-			$markup = Svg_Attrs::restore( $markup );
-			$markup = trim( $this->strip_markers( $markup ) );
+			return trim( $this->strip_markers( Svg_Attrs::restore( (string) $dom->saveHTML( $node ) ) ) );
+		};
+
+		$out = array();
+		foreach ( $nodes as $node ) {
+			$markup = $markup_of( $node );
 			if ( $markup === '' ) {
 				continue;
 			}
@@ -1169,10 +1227,18 @@ final class Jsx_Compiler {
 			if ( $textless && ! $visual ) {
 				continue;
 			}
-			$name   = $this->section_name( $node );
-			$out[]  = array(
+			$name = $this->section_name( $node );
+			$type = $this->section_type( $node, $name, $markup );
+			if ( $styles !== array() && ! in_array( strtolower( $node->nodeName ), array( 'img', 'hr', 'br', 'input' ), true ) ) {
+				foreach ( array_reverse( $styles ) as $style ) {
+					$node->insertBefore( $style, $node->firstChild );
+				}
+				$styles = array();
+				$markup = $markup_of( $node );
+			}
+			$out[] = array(
 				'name' => $name,
-				'type' => $this->section_type( $node, $name, $markup ),
+				'type' => $type,
 				'html' => $markup,
 			);
 		}
@@ -1213,7 +1279,9 @@ final class Jsx_Compiler {
 			$flow = array();
 			$out  = array();
 			foreach ( $nodes as $node ) {
-				if ( $this->is_out_of_flow( $node ) ) {
+				// A page's <style> is no band and no box: it neither stops the
+				// descent nor becomes a section (see split_rendered()).
+				if ( $this->is_out_of_flow( $node ) || strtolower( $node->nodeName ) === 'style' ) {
 					$out[] = $node;
 					continue;
 				}
@@ -1580,6 +1648,11 @@ final class Jsx_Compiler {
 		$prev_scroll  = $this->scroll_states;
 		$prev_derived = $this->derived;
 		$prev_windows = $this->windows;
+		$prev_picks   = $this->picks;
+		$prev_panels  = $this->pick_panels;
+		// A component inside a panel's copy has panels of its own, whatever its state is called.
+		$prev_in_pick  = $this->in_pick;
+		$this->in_pick = array();
 
 		$scope   = array_merge( $this->globals, $props );
 		// `$props` as well as the merged scope: the rest element must collect the
@@ -1589,6 +1662,7 @@ final class Jsx_Compiler {
 		// `buttonvariants="__dxui_cva__"` attributes.
 		$scope   = $this->apply_default_props( $code, $scope, $props );
 		$code    = $this->select_branch( $code, $scope );
+		$code    = $this->name_inline_picks( $code, $scope );
 		$scope   = $this->bind_prelude( $code, $scope );
 		/*
 		 * `if (!body) { return null; }` — a component that bows out.
@@ -1600,7 +1674,17 @@ final class Jsx_Compiler {
 		 * the field wrapper is `space-y-2`, each one added 8px the design does
 		 * not have. React evaluates the guard; so does this now.
 		 */
-		$jsx     = $this->returns_early( $code, $scope ) ? '' : $this->extract_return_jsx( $code );
+		$early   = $this->returns_early( $code, $scope );
+		$jsx     = $early ? '' : $this->extract_return_jsx( $code );
+		/*
+		 * A component that returns JSX but whose JSX could not be read renders nothing: the page, or the part of it the
+		 * component is, is gone. Said, not silent (a quote in its text did this until Jsx_Scan read JSX text as text).
+		 */
+		if ( ! $early && $jsx === '' && preg_match( '/(?:\breturn|=>)\s*\(?\s*<[A-Za-z_>]/', $code ) === 1 ) {
+			$this->note_unevaluated( 'jsx-not-read', $code );
+		}
+		// The offsets are in the JSX as eval_jsx() reads it, trimmed.
+		$this->pick_panels = $this->pick_panels_of( trim( $jsx ) );
 		$html    = $jsx === '' ? '' : $this->eval_jsx( $jsx, $scope );
 
 		if ( $html !== '' && self::declares_reveal( $code ) ) {
@@ -1614,6 +1698,9 @@ final class Jsx_Compiler {
 		$this->scroll_states = $prev_scroll;
 		$this->derived       = $prev_derived;
 		$this->windows       = $prev_windows;
+		$this->picks         = $prev_picks;
+		$this->pick_panels   = $prev_panels;
+		$this->in_pick       = $prev_in_pick;
 		--$this->depth;
 		return $html;
 	}
@@ -1993,6 +2080,7 @@ final class Jsx_Compiler {
 		$this->toggles    = array();
 		$this->driven     = array();
 		$this->windows    = array();
+		$this->picks      = array();
 
 		$prelude = $code;
 		if ( preg_match( '/\breturn\s*\(\s*</', $code, $hit, PREG_OFFSET_CAPTURE ) ) {
@@ -2292,8 +2380,1248 @@ final class Jsx_Compiler {
 		}
 
 		$this->windows = $this->window_lists( $prelude, $scope );
+		$this->picks   = $this->picked_items( $prelude, $scope );
 
 		return $scope;
+	}
+
+	/**
+	 * The items a component shows by an index a state holds: `const d = DELIVERABLES[active]`, where active is a useState that
+	 * starts at a number, a handler writes it (the tabs), and the list is data the compiler has. The binding above evaluates the
+	 * item at the state's starting value, so the panel that shows it would keep the first item's words whichever tab is pressed;
+	 * the panel is written once per item instead (pick_panel()), and the state decides which copy shows.
+	 *
+	 * Each pick carries what its copies need (pick_derivations()): the consts computed from the item or the state, to compute
+	 * again in every copy; the names that stand for the item (`const tag = d.label.toUpperCase()`), which are uses of it too; the
+	 * ones no copy can compute again; and the names that write the state, which a copy must never hold.
+	 *
+	 * @param array<string, mixed> $scope
+	 * @return array<string, array{source:string, state:string, list:array<int, mixed>, derive:array<int, array{kind:string, lhs:string, rhs:string}>, aliases:array<int, string>, follows:array<int, string>, unsafe:array<int, string>, controls:array<int, string>}>
+	 */
+	private function picked_items( string $prelude, array $scope ): array {
+		$out  = array();
+		$rows = array();
+		/*
+		 * Read as the prelude's declarations, not by a pattern that wanted a `;`: Prettier's `semi: false`, common in Lovable
+		 * exports, ends them at the line break. `ITEMS[active] ?? ITEMS[0]` (or `||`) is the same pick: the item is always there.
+		 */
+		foreach ( $this->prelude_declarations( $prelude ) as $decl ) {
+			if ( $decl['kind'] === 'const' && preg_match( '/^[A-Za-z_$][\w$]*$/', $decl['lhs'] ) && preg_match( '/^([A-Za-z_$][\w$]*)\s*\[\s*([A-Za-z_$][\w$]*)\s*\](?:\s*(?:\?\?|\|\|)\s*[A-Za-z_$][\w$]*\s*\[\s*\d+\s*\])?$/', trim( $decl['rhs'] ), $pick ) ) {
+				$rows[] = array( '', $decl['lhs'], $pick[1], $pick[2] );
+			}
+		}
+		if ( $rows === array() ) {
+			return $out;
+		}
+		$by_state = array();
+		foreach ( $rows as $row ) {
+			[ , $name, $source, $state ] = $row;
+			$list = $scope[ $source ] ?? null;
+			$init = $this->state_init[ $state ] ?? null;
+			if ( ! isset( $this->toggles[ $state ], $this->driven[ $state ] ) || ! is_int( $init ) || ! is_array( $list ) || ! array_is_list( $list ) || count( $list ) < 2 || count( $list ) > self::PICK_MAX || $init < 0 || $init >= count( $list ) ) {
+				continue;
+			}
+			$out[ $name ]                = array(
+				'source' => $source,
+				'state'  => $state,
+				'list'   => $list,
+			);
+			$by_state[ $state ][] = $name;
+		}
+		foreach ( $by_state as $state => $names ) {
+			$derived = $this->pick_derivations( $prelude, (string) $state, $names );
+			foreach ( $names as $name ) {
+				$out[ $name ] += $derived;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * $code with each item the returned JSX reads straight from a list by a state (`{ITEMS[active].note}`, no const) given a name
+	 * of its own, declared just before the return: `const __dxuiPick_ITEMS_active = ITEMS[active]`. React computes both the same
+	 * way for the render, and picked_items() then finds a pick, so the panel is written per item as for `const d = ITEMS[active]`.
+	 *
+	 * Only reads inside the JSX's `{…}`, of a state the component's useState declares, from a list the module, the props or the
+	 * prelude declares; never an assignment, nor a name a callback in the JSX takes as a parameter (`rows.map((row) => row[active])`).
+	 *
+	 * @param array<string, mixed> $scope The module's names and the props.
+	 */
+	private function name_inline_picks( string $code, array $scope ): string {
+		// Where bind_prelude() ends the prelude.
+		if ( ! preg_match( '/\breturn\s*\(\s*</', $code, $hit, PREG_OFFSET_CAPTURE ) && ! preg_match( '/\breturn\s*</', $code, $hit, PREG_OFFSET_CAPTURE ) ) {
+			return $code;
+		}
+		$at      = (int) $hit[0][1];
+		$prelude = substr( $code, 0, $at );
+		if ( ! preg_match_all( '/const\s*\[\s*([A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*\]\s*=\s*(?:React\.)?useState\b/', $prelude, $states ) ) {
+			return $code;
+		}
+		$states = array_fill_keys( $states[1], true );
+		$known  = $scope;
+		foreach ( $this->prelude_declarations( $prelude ) as $decl ) {
+			$known += array_fill_keys( $decl['names'], true );
+		}
+		$jsx   = substr( $code, $at );
+		$names = array();
+		$out   = '';
+		$len   = strlen( $jsx );
+		for ( $i = 0; $i < $len; ) {
+			if ( $jsx[ $i ] !== '{' ) {
+				$out .= $jsx[ $i ];
+				++$i;
+				continue;
+			}
+			$close = $this->match_pair( $jsx, $i );
+			if ( $close < 0 ) {
+				return $code;
+			}
+			$expr  = substr( $jsx, $i, $close - $i + 1 );
+			$expr  = preg_replace_callback(
+				'/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\[\s*([A-Za-z_$][\w$]*)\s*\](?!\s*=(?!=))/',
+				static function ( array $m ) use ( $states, $known, $jsx, &$names ): string {
+					[ $all, $list, $state ] = $m;
+					$param = '/(?:\(\s*[^()]*\b(?:' . preg_quote( $list, '/' ) . '|' . preg_quote( $state, '/' ) . ')\b[^()]*\)|\b(?:' . preg_quote( $list, '/' ) . '|' . preg_quote( $state, '/' ) . '))\s*=>/';
+					if ( ! isset( $states[ $state ] ) || ! array_key_exists( $list, $known ) || isset( $states[ $list ] ) || preg_match( $param, $jsx ) === 1 ) {
+						return $all;
+					}
+					$name           = '__dxuiPick_' . $list . '_' . $state;
+					$names[ $name ] = $list . '[' . $state . ']';
+					return $name;
+				},
+				$expr
+			) ?? $expr;
+			$out  .= $expr;
+			$i     = $close + 1;
+		}
+		if ( $names === array() ) {
+			return $code;
+		}
+		$declare = '';
+		foreach ( $names as $name => $read ) {
+			$declare .= 'const ' . $name . ' = ' . $read . ";\n";
+		}
+
+		return $prelude . $declare . $out;
+	}
+
+	/**
+	 * What the copies of a state's picks need from the component's prelude, read declaration by declaration in order, at the depth
+	 * of the picks themselves (a helper's own consts are its business):
+	 *
+	 * - derive: every const computed from the state or an item, as a step pick_scope() runs again in each copy. Without it copy
+	 *   k showed item k's title next to item 0's `const tag = d.label.toUpperCase()`.
+	 * - aliases: the consts computed from an item. `<b>{tag}</b>` shows the item as surely as `{d.label}`, so it is a use.
+	 * - follows: the consts computed from the state alone (`const num = String(active + 1)`). A copy shows its own, so an
+	 *   element that shows one is copied when it can be; when it cannot (it holds the tabs), it keeps the starting value.
+	 * - unsafe: consts computed from them that no copy can compute again (a `let`, a hook other than useMemo and useCallback).
+	 *   A panel that shows one is not copied.
+	 * - controls: the setter and every const that calls it (`const go = (i) => setActive(i)`); pick_panels_of() never copies
+	 *   an element that holds one, or the button pressed would hide itself.
+	 *
+	 * @param array<int, string> $picks
+	 * @return array{derive:array<int, array{kind:string, lhs:string, rhs:string}>, aliases:array<int, string>, follows:array<int, string>, unsafe:array<int, string>, controls:array<int, string>}
+	 */
+	private function pick_derivations( string $prelude, string $state, array $picks ): array {
+		$from_state = array( $state => true );
+		$from_item  = array_fill_keys( $picks, true );
+		$controls   = array_fill_keys( array_keys( $this->setters, $state, true ), true );
+		$derive     = array();
+		$unsafe     = array();
+		$decls      = $this->prelude_declarations( $prelude );
+		$depth      = null;
+		foreach ( $decls as $decl ) {
+			if ( array_intersect( $decl['names'], $picks ) !== array() ) {
+				$depth = $decl['depth'];
+				break;
+			}
+		}
+		foreach ( $decls as $decl ) {
+			if ( $decl['depth'] !== $depth ) {
+				continue;
+			}
+			$hits = array();
+			$this->scan_refs( $decl['rhs'], 0, strlen( $decl['rhs'] ), array_keys( $from_state + $from_item + $controls ), array(), false, $hits );
+			$refs = array_keys( $hits );
+			if ( array_intersect( $refs, array_keys( $controls ) ) !== array() ) {
+				$controls += array_fill_keys( $decl['names'], true );
+			}
+			$item = array_intersect( $refs, array_keys( $from_item ) ) !== array();
+			if ( ! $item && array_intersect( $refs, array_keys( $from_state ) ) === array() ) {
+				continue;
+			}
+			$from_state += array_fill_keys( $decl['names'], true );
+			if ( $item ) {
+				$from_item += array_fill_keys( $decl['names'], true );
+			}
+			if ( array_intersect( $decl['names'], $picks ) !== array() ) {
+				continue; // A pick itself: each copy takes its item from the list.
+			}
+			$step = $this->derivation_step( $decl );
+			if ( $step === null ) {
+				array_push( $unsafe, ...$decl['names'] );
+				continue;
+			}
+			$derive[] = $step;
+		}
+
+		return array(
+			'derive'   => $derive,
+			'aliases'  => array_values( array_diff( array_keys( $from_item ), $picks ) ),
+			'follows'  => array_values( array_diff( array_map( 'strval', array_keys( $from_state ) ), array_keys( $from_item ), array( $state ) ) ),
+			'unsafe'   => $unsafe,
+			'controls' => array_map( 'strval', array_keys( $controls ) ),
+		);
+	}
+
+	/**
+	 * A declaration of the prelude as a copy computes it again, or null when it cannot be: a `let` (code below may assign it), a
+	 * hook. useMemo(() => x, deps) is x and useCallback(fn, deps) is fn, as React gives them for the state of that render.
+	 *
+	 * @param array{kind:string, lhs:string, rhs:string, names:array<int, string>, end:int, depth:int} $decl
+	 * @return array{kind:string, lhs:string, rhs:string}|null
+	 */
+	private function derivation_step( array $decl ): ?array {
+		if ( $decl['kind'] !== 'const' ) {
+			return null;
+		}
+		$rhs = $decl['rhs'];
+		if ( preg_match( '/^(?:React\.)?use(Memo|Callback)\s*(?:<[^>]*>)?\s*\(/', $rhs, $hook ) ) {
+			$open  = strlen( $hook[0] ) - 1;
+			$close = $this->match_pair( $rhs, $open );
+			if ( $close < 0 ) {
+				return null;
+			}
+			$args = self::top_level_split( substr( $rhs, $open + 1, $close - $open - 1 ) );
+			$fn   = trim( $args[0] ?? '' );
+			if ( $hook[1] === 'Callback' ) {
+				$rhs = $fn;
+			} elseif ( preg_match( '/^\(\s*\)\s*=>\s*(?!\{)([\s\S]+)$/', $fn, $body ) ) {
+				$rhs = trim( $body[1] );
+			} else {
+				return null;
+			}
+		} elseif ( preg_match( '/^(?:React\.)?use[A-Z]/', $rhs ) ) {
+			return null;
+		}
+		$lhs  = $decl['lhs'];
+		$kind = 'value';
+		if ( $lhs[0] === '{' ) {
+			$kind = 'object';
+		} elseif ( $lhs[0] === '[' ) {
+			$kind = 'array';
+		} elseif ( $this->is_arrow_source( $rhs ) ) {
+			$kind = 'fn';
+		}
+
+		return array(
+			'kind' => $kind,
+			'lhs'  => $lhs,
+			'rhs'  => $rhs,
+		);
+	}
+
+	/**
+	 * The `const`, `let` and `var` declarations of a component's code, in order, each with the brackets around it (the component's
+	 * own body is one level in), the names it binds, its right-hand side and where it ends. A declaration's right-hand side is
+	 * stepped over whole, so a helper's own consts are not read as the component's.
+	 *
+	 * @return array<int, array{kind:string, lhs:string, rhs:string, names:array<int, string>, end:int, depth:int}>
+	 */
+	private function prelude_declarations( string $src ): array {
+		$out   = array();
+		$len   = strlen( $src );
+		$depth = 0;
+		$i     = 0;
+		while ( $i < $len ) {
+			$c = $src[ $i ];
+			if ( $c === '`' ) {
+				$hits = array();
+				$i    = $this->template_refs( $src, $i, $len, array(), array(), $hits );
+				continue;
+			}
+			$skip = $this->js_skip( $src, $i );
+			if ( $skip > $i ) {
+				$i = $skip;
+				continue;
+			}
+			if ( $c === '{' || $c === '(' || $c === '[' ) {
+				++$depth;
+				++$i;
+				continue;
+			}
+			if ( $c === '}' || $c === ')' || $c === ']' ) {
+				--$depth;
+				++$i;
+				continue;
+			}
+			if ( ! preg_match( '/\G[A-Za-z_$][\w$]*/', $src, $word, 0, $i ) ) {
+				++$i;
+				continue;
+			}
+			$after = $i + strlen( $word[0] );
+			if ( in_array( $word[0], array( 'const', 'let', 'var' ), true ) && ( $i === 0 || $src[ $i - 1 ] !== '.' ) && preg_match( '/\G\s+/', $src, $gap, 0, $after ) ) {
+				$decl = $this->declaration_at( $src, $after + strlen( $gap[0] ), $word[0] );
+				if ( $decl !== null ) {
+					$decl['depth'] = $depth;
+					$out[]         = $decl;
+					$i             = $decl['end'];
+					continue;
+				}
+			}
+			$i = $after;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The declaration whose binding starts at $at: `name`, `{ a, b: c }` or `[a, b]`, an optional type, `=`, and the right-hand
+	 * side up to the `;` that ends it, the bracket that closes around it, or a line break no operator carries on.
+	 *
+	 * @return array{kind:string, lhs:string, rhs:string, names:array<int, string>, end:int}|null
+	 */
+	private function declaration_at( string $src, int $at, string $kind ): ?array {
+		$len = strlen( $src );
+		if ( $at >= $len ) {
+			return null;
+		}
+		if ( $src[ $at ] === '{' || $src[ $at ] === '[' ) {
+			$close = $this->match_pair( $src, $at );
+			if ( $close < 0 ) {
+				return null;
+			}
+			$lhs = substr( $src, $at, $close - $at + 1 );
+			$i   = $close + 1;
+		} elseif ( preg_match( '/\G[A-Za-z_$][\w$]*/', $src, $m, 0, $at ) ) {
+			$lhs = $m[0];
+			$i   = $at + strlen( $lhs );
+		} else {
+			return null;
+		}
+		// The `=` after the binding and its type, which may hold brackets and `=>` of its own.
+		$eq    = -1;
+		$depth = 0;
+		while ( $i < $len ) {
+			$skip = $this->js_skip( $src, $i );
+			if ( $skip > $i ) {
+				$i = $skip;
+				continue;
+			}
+			$c = $src[ $i ];
+			if ( $c === '(' || $c === '[' || $c === '{' ) {
+				++$depth;
+			} elseif ( $c === ')' || $c === ']' || $c === '}' ) {
+				if ( $depth === 0 ) {
+					return null;
+				}
+				--$depth;
+			} elseif ( $depth === 0 && ( $c === ';' || $c === ',' ) ) {
+				return null; // `let x;`: no value.
+			} elseif ( $depth === 0 && $c === '=' && ! in_array( $src[ $i + 1 ] ?? '', array( '=', '>' ), true ) ) {
+				$eq = $i;
+				break;
+			}
+			++$i;
+		}
+		if ( $eq < 0 ) {
+			return null;
+		}
+		$start = $eq + 1;
+		$end   = $len;
+		$last  = -1; // The last character of code before the line break, comments aside.
+		$depth = 0;
+		for ( $i = $start; $i < $len; ) {
+			$c = $src[ $i ];
+			if ( $c === '`' ) {
+				$hits = array();
+				$i    = $this->template_refs( $src, $i, $len, array(), array(), $hits );
+				$last = $i - 1;
+				continue;
+			}
+			$comment = false;
+			$skip    = $this->js_skip( $src, $i, $comment );
+			if ( $skip > $i ) {
+				$last = $comment ? $last : $skip - 1;
+				$i    = $skip;
+				continue;
+			}
+			if ( $c === '(' || $c === '[' || $c === '{' ) {
+				++$depth;
+			} elseif ( $c === ')' || $c === ']' || $c === '}' ) {
+				if ( $depth === 0 ) {
+					$end = $i;
+					break;
+				}
+				--$depth;
+			} elseif ( $depth === 0 && $c === ';' ) {
+				$end = $i;
+				break;
+			} elseif ( $depth === 0 && $c === "\n" && $last >= $start && self::statement_ends( $src, $last, $i ) ) {
+				$end = $i;
+				break;
+			}
+			if ( ! ctype_space( $c ) ) {
+				$last = $i;
+			}
+			++$i;
+		}
+		if ( $lhs[0] === '{' ) {
+			$names = array_values( self::destructured_names( $lhs ) );
+		} elseif ( $lhs[0] === '[' ) {
+			$names = array();
+			foreach ( explode( ',', trim( $lhs, '[] ' ) ) as $piece ) {
+				$piece = trim( (string) preg_replace( '/=.*$/s', '', ltrim( trim( $piece ), '.' ) ) );
+				if ( preg_match( '/^[A-Za-z_$][\w$]*$/', $piece ) ) {
+					$names[] = $piece;
+				}
+			}
+		} else {
+			$names = array( $lhs );
+		}
+
+		return array(
+			'kind'  => $kind,
+			'lhs'   => $lhs,
+			'rhs'   => trim( substr( $src, $start, $end - $start ) ),
+			'names' => $names,
+			'end'   => $end,
+		);
+	}
+
+	/** Whether the line break at $nl ends the statement whose last code character is at $last (no operator carries it on). */
+	private static function statement_ends( string $src, int $last, int $nl ): bool {
+		$tail = $src[ $last ];
+		if ( str_contains( '=+-*/%&|^?:,(<[{!~.', $tail ) || ( $tail === '>' && ( $src[ $last - 1 ] ?? '' ) === '=' ) ) {
+			return false;
+		}
+		if ( ! preg_match( '/\G\s*(\S)/', $src, $next, 0, $nl ) ) {
+			return true;
+		}
+
+		return ! str_contains( '.?:+-*/%&|^,)]}=<>', $next[1] );
+	}
+
+	/**
+	 * $src split at its commas outside brackets and strings: the arguments of a call.
+	 *
+	 * @return array<int, string>
+	 */
+	private static function top_level_split( string $src ): array {
+		$out   = array();
+		$depth = 0;
+		$from  = 0;
+		$quote = '';
+		$len   = strlen( $src );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $src[ $i ];
+			if ( $quote !== '' ) {
+				if ( $c === '\\' ) {
+					++$i;
+				} elseif ( $c === $quote ) {
+					$quote = '';
+				}
+				continue;
+			}
+			if ( $c === '"' || $c === "'" || $c === '`' ) {
+				$quote = $c;
+			} elseif ( $c === '(' || $c === '[' || $c === '{' ) {
+				++$depth;
+			} elseif ( $c === ')' || $c === ']' || $c === '}' ) {
+				--$depth;
+			} elseif ( $c === ',' && $depth === 0 ) {
+				$out[] = substr( $src, $from, $i - $from );
+				$from  = $i + 1;
+			}
+		}
+		$out[] = substr( $src, $from );
+
+		return $out;
+	}
+
+	/**
+	 * The end of the comment or string that starts at $i, or $i when none does. An apostrophe between two letters is a word's
+	 * (`don't` in a JSX string), not a quote, as match_pair() reads it too. A template literal is template_refs()'s.
+	 */
+	private function js_skip( string $src, int $i, bool &$comment = false ): int {
+		$comment = false;
+		$c       = $src[ $i ];
+		$next    = $src[ $i + 1 ] ?? '';
+		$len     = strlen( $src );
+		if ( $c === '/' && ( $next === '/' || $next === '*' ) ) {
+			$comment = true;
+			$stop    = $next === '/' ? strpos( $src, "\n", $i ) : strpos( $src, '*/', $i + 2 );
+			if ( $stop === false ) {
+				return $len;
+			}
+
+			return $next === '/' ? $stop : $stop + 2;
+		}
+		if ( $c !== '"' && $c !== "'" ) {
+			return $i;
+		}
+		if ( $c === "'" && $i > 0 && ctype_alpha( $src[ $i - 1 ] ) && ctype_alpha( $next ) ) {
+			return $i;
+		}
+		for ( $j = $i + 1; $j < $len; $j++ ) {
+			if ( $src[ $j ] === '\\' ) {
+				++$j;
+				continue;
+			}
+			if ( $src[ $j ] === $c || $src[ $j ] === "\n" ) {
+				return $j + 1;
+			}
+		}
+
+		return $len;
+	}
+
+	/**
+	 * Where a JavaScript expression reads one of $names, by name: the offsets in $src of each read React would make. What only
+	 * spells a name is not a read: a property (`x.d`), an object key (`{ d: 1 }`), a string, a comment, an attribute's name or
+	 * its quoted value in JSX (`<path d="…">`), JSX text, and a name an arrow or function takes as a parameter inside its body
+	 * (`.map((d) => …)`). A JSX tag is a read of its component (`<Icon />`).
+	 *
+	 * Reads from $i to the bracket that closes the expression, or, for an arrow's expression body ($body), to the comma or
+	 * semicolon that ends it; returns where it stopped. $prev is the character before $i.
+	 *
+	 * @param array<int, string>             $names
+	 * @param array<int, string>             $shadow
+	 * @param array<string, array<int, int>> $hits
+	 */
+	private function scan_refs( string $src, int $i, int $end, array $names, array $shadow, bool $body, array &$hits, string $prev = '' ): int {
+		$word_before = '';
+		while ( $i < $end ) {
+			$c = $src[ $i ];
+			if ( ctype_space( $c ) ) {
+				++$i;
+				continue;
+			}
+			if ( $c === '`' ) {
+				$i           = $this->template_refs( $src, $i, $end, $names, $shadow, $hits );
+				$prev        = '"';
+				$word_before = '';
+				continue;
+			}
+			$comment = false;
+			$skip    = $this->js_skip( $src, $i, $comment );
+			if ( $skip > $i ) {
+				$i = $skip;
+				if ( ! $comment ) {
+					$prev        = '"';
+					$word_before = '';
+				}
+				continue;
+			}
+			if ( $c === ')' || $c === ']' || $c === '}' ) {
+				return $i;
+			}
+			if ( $body && ( $c === ',' || $c === ';' ) ) {
+				return $i;
+			}
+			if ( $c === '(' || $c === '[' || $c === '{' ) {
+				$close = $this->match_pair( $src, $i );
+				if ( $close < 0 || $close >= $end ) {
+					return $end;
+				}
+				if ( $c === '(' && preg_match( '/\G\s*(?::\s*[\w$.<>\[\]|&, ]+?\s*)?=>/', $src, $arrow, 0, $close + 1 ) ) {
+					$params      = self::param_names( substr( $src, $i + 1, $close - $i - 1 ) );
+					$i           = $this->arrow_refs( $src, $close + 1 + strlen( $arrow[0] ), $end, $names, array_merge( $shadow, $params ), $hits );
+					$prev        = ')';
+					$word_before = '';
+					continue;
+				}
+				$this->scan_refs( $src, $i + 1, $close, $names, $shadow, false, $hits, $c );
+				$i           = $close + 1;
+				$prev        = $src[ $close ];
+				$word_before = '';
+				continue;
+			}
+			if ( $c === '<' && preg_match( '/\G<[A-Za-z_>]/', $src, $tag, 0, $i ) && ( $prev === '' || str_contains( '(,=?:&|{[>!;', $prev ) || ( $prev === 'a' && in_array( $word_before, array( 'return', 'yield', 'await', 'case', 'default' ), true ) ) ) ) {
+				$spans       = array();
+				$i           = $this->jsx_refs( $src, $i, $end, $names, $shadow, $hits, $spans, false );
+				$prev        = '>';
+				$word_before = '';
+				continue;
+			}
+			if ( preg_match( '/\G[A-Za-z_$][\w$]*/', $src, $w, 0, $i ) ) {
+				$word  = $w[0];
+				$after = $i + strlen( $word );
+				if ( $word === 'function' && preg_match( '/\G\s*[\w$]*\s*\(/', $src, $head, 0, $after ) ) {
+					$open  = $after + strlen( $head[0] ) - 1;
+					$close = $this->match_pair( $src, $open );
+					$brace = $close < 0 ? false : strpos( $src, '{', $close );
+					$stop  = $brace === false || $brace >= $end ? -1 : $this->match_pair( $src, $brace );
+					if ( $stop < 0 || $stop >= $end ) {
+						return $end;
+					}
+					$params = self::param_names( substr( $src, $open + 1, $close - $open - 1 ) );
+					$this->scan_refs( $src, (int) $brace + 1, $stop, $names, array_merge( $shadow, $params ), false, $hits, '{' );
+					$i           = $stop + 1;
+					$prev        = '}';
+					$word_before = '';
+					continue;
+				}
+				if ( $prev !== '.' && preg_match( '/\G\s*=>/', $src, $arrow, 0, $after ) ) {
+					$i           = $this->arrow_refs( $src, $after + strlen( $arrow[0] ), $end, $names, array_merge( $shadow, array( $word ) ), $hits );
+					$prev        = ')';
+					$word_before = '';
+					continue;
+				}
+				$member = $prev === '.' && substr( $src, max( 0, $i - 3 ), 3 ) !== '...';
+				$key    = ( $prev === '{' || $prev === ',' ) && preg_match( '/\G\s*:(?!:)/', $src, $colon, 0, $after ) === 1;
+				if ( ! $member && ! $key && in_array( $word, $names, true ) && ! in_array( $word, $shadow, true ) ) {
+					$hits[ $word ][] = $i;
+				}
+				$i           = $after;
+				$prev        = 'a';
+				$word_before = $word;
+				continue;
+			}
+			if ( ctype_digit( $c ) && preg_match( '/\G[\w.]+/', $src, $number, 0, $i ) ) {
+				$i           += strlen( $number[0] );
+				$prev         = '0';
+				$word_before  = '';
+				continue;
+			}
+			$prev        = $c;
+			$word_before = '';
+			++$i;
+		}
+
+		return $i;
+	}
+
+	/**
+	 * An arrow's body, from just after its `=>`: a block to its `}`, or an expression to what ends it. Returns where it stopped.
+	 *
+	 * @param array<int, string>             $names
+	 * @param array<int, string>             $shadow
+	 * @param array<string, array<int, int>> $hits
+	 */
+	private function arrow_refs( string $src, int $i, int $end, array $names, array $shadow, array &$hits ): int {
+		while ( $i < $end && ctype_space( $src[ $i ] ) ) {
+			++$i;
+		}
+		if ( $i < $end && $src[ $i ] === '{' ) {
+			$close = $this->match_pair( $src, $i );
+			if ( $close < 0 || $close >= $end ) {
+				return $end;
+			}
+			$this->scan_refs( $src, $i + 1, $close, $names, $shadow, false, $hits, '{' );
+
+			return $close + 1;
+		}
+
+		return $this->scan_refs( $src, $i, $end, $names, $shadow, true, $hits, '>' );
+	}
+
+	/**
+	 * A template literal from its opening backtick: the reads in each `${…}`. Returns the offset after its closing backtick.
+	 *
+	 * @param array<int, string>             $names
+	 * @param array<int, string>             $shadow
+	 * @param array<string, array<int, int>> $hits
+	 */
+	private function template_refs( string $src, int $i, int $end, array $names, array $shadow, array &$hits ): int {
+		$end = min( $end, strlen( $src ) );
+		for ( $j = $i + 1; $j < $end; $j++ ) {
+			$c = $src[ $j ];
+			if ( $c === '\\' ) {
+				++$j;
+				continue;
+			}
+			if ( $c === '`' ) {
+				return $j + 1;
+			}
+			if ( $c === '$' && ( $src[ $j + 1 ] ?? '' ) === '{' ) {
+				$close = $this->match_pair( $src, $j + 1 );
+				if ( $close < 0 ) {
+					return $end;
+				}
+				if ( $names !== array() ) {
+					$this->scan_refs( $src, $j + 2, $close, $names, $shadow, false, $hits, '{' );
+				}
+				$j = $close;
+			}
+		}
+
+		return $end;
+	}
+
+	/**
+	 * A JSX element from its `<`: the reads in its tag name, its attribute expressions and its children's expressions. With
+	 * $record, each element of this JSX tree (not one inside an expression) goes into $spans as [start, offset of the closing
+	 * `>`, opening tag]. Returns the offset after the element.
+	 *
+	 * @param array<int, string>                       $names
+	 * @param array<int, string>                       $shadow
+	 * @param array<string, array<int, int>>           $hits
+	 * @param array<int, array{0:int, 1:int, 2:string}> $spans
+	 */
+	private function jsx_refs( string $src, int $i, int $end, array $names, array $shadow, array &$hits, array &$spans, bool $record ): int {
+		$start = $i;
+		++$i;
+		if ( preg_match( '/\G([A-Za-z_$][\w$]*)[\w$.:-]*/', $src, $tag, 0, $i ) ) {
+			if ( in_array( $tag[1], $names, true ) && ! in_array( $tag[1], $shadow, true ) ) {
+				$hits[ $tag[1] ][] = $i;
+			}
+			$i += strlen( $tag[0] );
+		}
+		$open = -1;
+		while ( $i < $end ) {
+			$c = $src[ $i ];
+			if ( $c === '/' && ( $src[ $i + 1 ] ?? '' ) === '>' ) {
+				if ( $record ) {
+					$spans[] = array( $start, $i + 1, substr( $src, $start, $i + 2 - $start ) );
+				}
+				return $i + 2;
+			}
+			if ( $c === '>' ) {
+				$open = $i;
+				++$i;
+				break;
+			}
+			if ( $c === '{' ) {
+				$close = $this->match_pair( $src, $i );
+				if ( $close < 0 ) {
+					return $end;
+				}
+				$this->scan_refs( $src, $i + 1, $close, $names, $shadow, false, $hits, '{' );
+				$i = $close + 1;
+				continue;
+			}
+			if ( $c === '"' || $c === "'" ) {
+				$quote = strpos( $src, $c, $i + 1 );
+				if ( $quote === false ) {
+					return $end;
+				}
+				$i = $quote + 1;
+				continue;
+			}
+			++$i;
+		}
+		if ( $open < 0 ) {
+			return $end;
+		}
+		$opening = substr( $src, $start, $open - $start + 1 );
+		while ( $i < $end ) {
+			$c = $src[ $i ];
+			if ( $c === '{' ) {
+				$close = $this->match_pair( $src, $i );
+				if ( $close < 0 ) {
+					return $end;
+				}
+				$this->scan_refs( $src, $i + 1, $close, $names, $shadow, false, $hits, '{' );
+				// A child expression that renders elements (`{d.tags.length > 1 && <p>…</p>}`) can be a panel of its own when the
+				// element around it holds the tabs (split_pick_span()): recorded with `{` for its opening tag.
+				if ( $record && str_contains( substr( $src, $i, $close - $i ), '<' ) ) {
+					$spans[] = array( $i, $close, '{' );
+				}
+				$i = $close + 1;
+				continue;
+			}
+			if ( $c === '<' && ( $src[ $i + 1 ] ?? '' ) === '/' ) {
+				$close = strpos( $src, '>', $i );
+				if ( $close === false ) {
+					return $end;
+				}
+				if ( $record ) {
+					$spans[] = array( $start, $close, $opening );
+				}
+				return $close + 1;
+			}
+			if ( $c === '<' && preg_match( '/\G<[A-Za-z_>]/', $src, $child, 0, $i ) ) {
+				$i = $this->jsx_refs( $src, $i, $end, $names, $shadow, $hits, $spans, $record );
+				continue;
+			}
+			++$i;
+		}
+
+		return $end;
+	}
+
+	/**
+	 * The names a parameter list binds: `d`, `(d, i)`, `({ label, note: text })`, `([k, v])`, `(d: Item = FALLBACK)`. A key
+	 * followed by its alias binds the alias; a type or a default binds nothing.
+	 *
+	 * @return array<int, string>
+	 */
+	private static function param_names( string $params ): array {
+		$out = array();
+		if ( ! preg_match_all( '/[A-Za-z_$][\w$]*|\.\.\.|[{}\[\]:=,<>()]/', $params, $tokens ) ) {
+			return $out;
+		}
+		$tokens = $tokens[0];
+		$mode   = 'bind'; // bind | type | default
+		$nest   = array(); // the brackets the list is inside: a pattern's or a type's
+		$count  = count( $tokens );
+		foreach ( $tokens as $k => $token ) {
+			if ( $token === '{' || $token === '[' || $token === '<' || $token === '(' ) {
+				$nest[] = $mode;
+				continue;
+			}
+			if ( $token === '}' || $token === ']' || $token === '>' || $token === ')' ) {
+				$mode = array_pop( $nest ) ?? 'bind';
+				continue;
+			}
+			if ( $token === ',' ) {
+				$mode = $nest === array() || end( $nest ) === 'bind' ? 'bind' : $mode;
+				continue;
+			}
+			if ( $token === '=' ) {
+				$mode = 'default';
+				continue;
+			}
+			if ( $token === ':' ) {
+				// Inside a pattern's braces a colon leads to the alias; anywhere else, to a type.
+				$mode = $nest !== array() && end( $nest ) === 'bind' ? 'bind' : 'type';
+				continue;
+			}
+			if ( $token === '...' || $mode !== 'bind' ) {
+				continue;
+			}
+			$in_pattern = $nest !== array() && end( $nest ) === 'bind';
+			if ( $in_pattern && ( $tokens[ $k + 1 ] ?? '' ) === ':' && $k + 1 < $count ) {
+				continue; // A key: its alias follows.
+			}
+			$out[] = $token;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Where in a component's JSX the panels of each picked state start: offset => the state. A panel is the element React remounts
+	 * per item (`key={active}`) when there is one around every use of the items, else the smallest element around every use;
+	 * uses are the reads scan_refs() finds of each pick and of the consts made from it.
+	 *
+	 * A panel never holds what writes the state. When the element around every use holds the tabs as well, it is split: each of
+	 * its children with a use is a panel of its own, down to the elements that hold no control, so the tabs are written once and
+	 * the one pressed is never hidden. A use no such element holds, or a const no copy can compute again (pick_derivations())
+	 * inside a panel, leaves the state's panels unwritten: the page shows the starting item, as it did.
+	 *
+	 * @return array{src:string, at:array<int, string>}
+	 */
+	private function pick_panels_of( string $jsx ): array {
+		$out = array(
+			'src' => $jsx,
+			'at'  => array(),
+		);
+		if ( $this->picks === array() || $jsx === '' ) {
+			return $out;
+		}
+		$groups = array();
+		foreach ( $this->picks as $name => $pick ) {
+			$group                    = $groups[ $pick['state'] ] ?? array(
+				'uses'     => array(),
+				'follows'  => array(),
+				'controls' => array(),
+				'unsafe'   => array(),
+			);
+			$group['uses']            = array_merge( $group['uses'], array( (string) $name ), $pick['aliases'] ?? array() );
+			$group['follows']         = array_merge( $group['follows'], $pick['follows'] ?? array() );
+			$group['controls']        = array_merge( $group['controls'], $pick['controls'] ?? array() );
+			$group['unsafe']          = array_merge( $group['unsafe'], $pick['unsafe'] ?? array() );
+			$groups[ $pick['state'] ] = $group;
+		}
+		$names = array();
+		foreach ( $groups as $group ) {
+			$names = array_merge( $names, $group['uses'], $group['follows'], $group['controls'], $group['unsafe'] );
+		}
+		$names = array_values( array_unique( $names ) );
+		$spans = array();
+		$hits  = array();
+		$len   = strlen( $jsx );
+		for ( $i = 0; $i < $len; ) {
+			if ( $jsx[ $i ] === '<' && preg_match( '/\G<[A-Za-z_>]/', $jsx, $tag, 0, $i ) ) {
+				$i = $this->jsx_refs( $jsx, $i, $len, $names, array(), $hits, $spans, true );
+				continue;
+			}
+			if ( $jsx[ $i ] === '{' ) {
+				$close = $this->match_pair( $jsx, $i );
+				if ( $close < 0 ) {
+					return $out;
+				}
+				$this->scan_refs( $jsx, $i + 1, $close, $names, array(), false, $hits, '{' );
+				$i = $close + 1;
+				continue;
+			}
+			++$i;
+		}
+		$offsets = static function ( array $of ) use ( $hits ): array {
+			$all = array();
+			foreach ( array_unique( $of ) as $name ) {
+				$all = array_merge( $all, $hits[ $name ] ?? array() );
+			}
+			sort( $all );
+
+			return $all;
+		};
+		foreach ( $groups as $state => $group ) {
+			$uses = $offsets( $group['uses'] );
+			if ( $uses === array() ) {
+				continue;
+			}
+			$panels = $this->pick_spans( $spans, $uses, $offsets( $group['follows'] ), $offsets( $group['controls'] ), (string) $state );
+			if ( $panels === null ) {
+				continue;
+			}
+			foreach ( $panels as $panel ) {
+				foreach ( $offsets( $group['unsafe'] ) as $at ) {
+					if ( $at >= $panel[0] && $at <= $panel[1] ) {
+						continue 3;
+					}
+				}
+				if ( isset( $out['at'][ $panel[0] ] ) ) {
+					continue 2;
+				}
+			}
+			foreach ( $panels as $panel ) {
+				$out['at'][ $panel[0] ] = (string) $state;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The elements a state's copies are written for (pick_panels_of()), or null when its uses cannot all be held by one.
+	 *
+	 * @param array<int, array{0:int, 1:int, 2:string}> $spans
+	 * @param array<int, int>                           $uses
+	 * @param array<int, int>                           $follows
+	 * @param array<int, int>                           $controls
+	 * @return array<int, array{0:int, 1:int, 2:string}>|null
+	 */
+	private function pick_spans( array $spans, array $uses, array $follows, array $controls, string $state ): ?array {
+		$all    = array_merge( $uses, $follows );
+		$first  = min( $all );
+		$last   = max( $all );
+		$around = null;
+		$keyed  = null;
+		foreach ( $spans as $span ) {
+			// A child expression is a panel only as a part of one that holds the tabs (split_pick_span()); elements come first.
+			if ( $span[0] > $first || $span[1] < $last || str_starts_with( $span[2], '{' ) ) {
+				continue;
+			}
+			// Spans around the same uses nest, so the one that starts last is the smallest.
+			if ( $around === null || $span[0] > $around[0] ) {
+				$around = $span;
+			}
+			if ( preg_match( '/\skey=\{\s*' . preg_quote( $state, '/' ) . '\s*\}/', $span[2] ) === 1 && ( $keyed === null || $span[0] > $keyed[0] ) ) {
+				$keyed = $span;
+			}
+		}
+		$top = $keyed ?? $around;
+
+		return $top === null ? null : $this->split_pick_span( $top, $spans, $uses, $follows, $controls );
+	}
+
+	/**
+	 * $span as the panels of the uses inside it: itself when it holds no control, else each child with a use, split the same way.
+	 * Null when a use of an item sits in a span that holds a control but in none of its children (its own attributes, its
+	 * text); a use of a const that follows the state ($follows) left there keeps the starting value instead.
+	 *
+	 * @param array{0:int, 1:int, 2:string}             $span
+	 * @param array<int, array{0:int, 1:int, 2:string}> $spans
+	 * @param array<int, int>                           $uses
+	 * @param array<int, int>                           $follows
+	 * @param array<int, int>                           $controls
+	 * @return array<int, array{0:int, 1:int, 2:string}>|null
+	 */
+	private function split_pick_span( array $span, array $spans, array $uses, array $follows, array $controls ): ?array {
+		$inside = static fn( int $at, array $s ): bool => $at >= $s[0] && $at <= $s[1];
+		$held   = array_filter( $controls, static fn( int $at ): bool => $inside( $at, $span ) );
+		if ( $held === array() ) {
+			return array( $span );
+		}
+		// The children: the spans inside this one that no other span inside it holds.
+		$within   = array_filter( $spans, static fn( array $s ): bool => $s[0] > $span[0] && $s[1] < $span[1] );
+		$children = array_filter(
+			$within,
+			static function ( array $s ) use ( $within ): bool {
+				foreach ( $within as $other ) {
+					if ( $other !== $s && $other[0] <= $s[0] && $other[1] >= $s[1] ) {
+						return false;
+					}
+				}
+				return true;
+			}
+		);
+		$out = array();
+		foreach ( $uses as $use ) {
+			if ( ! $inside( $use, $span ) ) {
+				continue;
+			}
+			$found = false;
+			foreach ( $children as $child ) {
+				if ( $inside( $use, $child ) ) {
+					$found = true;
+					break;
+				}
+			}
+			if ( ! $found ) {
+				return null;
+			}
+		}
+		foreach ( $children as $child ) {
+			$mine    = array_values( array_filter( $uses, static fn( int $at ): bool => $inside( $at, $child ) ) );
+			$follow  = array_values( array_filter( $follows, static fn( int $at ): bool => $inside( $at, $child ) ) );
+			if ( $mine === array() && $follow === array() ) {
+				continue;
+			}
+			$part = $this->split_pick_span( $child, $spans, $mine, $follow, $controls );
+			if ( $part === null ) {
+				return null;
+			}
+			$out = array_merge( $out, $part );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A picked state's panel, cursor on its `<`: written once per item of the list, each copy read as React renders it for that
+	 * item: the state at its index, every pick of the state at its item, the consts made from them computed again
+	 * (pick_scope()). Each copy shows for its value of the state (pick_copies()). When a copy cannot be read that way, or is not
+	 * made of elements only, the panel is written once, at the starting item, as it was before: never a copy that disagrees with
+	 * itself.
+	 *
+	 * @param array<string, mixed> $scope
+	 * @param bool                 $expr  The panel is a child expression (`{d.tags.length > 1 && <p>…</p>}`), cursor on its `{`.
+	 */
+	private function pick_panel( string $state, array $scope, bool $expr = false ): string {
+		$group = array_filter( $this->picks, static fn( array $pick ): bool => $pick['state'] === $state );
+		$first = reset( $group );
+		$init  = (int) ( $this->state_init[ $state ] ?? 0 );
+		$start = $this->i;
+		$this->in_pick[ $state ] = true;
+		try {
+			$scopes = array();
+			foreach ( array_keys( $first['list'] ) as $k ) {
+				$local = $this->pick_scope( $group, $state, (int) $k, $scope );
+				if ( $local === null ) {
+					$scopes = array();
+					break;
+				}
+				$scopes[ $k ] = $local;
+			}
+			$html = null;
+			if ( $scopes !== array() ) {
+				$parts = array();
+				foreach ( $scopes as $k => $local ) {
+					$this->i     = $start;
+					$parts[ $k ] = $expr ? $this->parse_child_expr( $local ) : $this->parse_element( $local );
+				}
+				$html = $this->pick_copies( $parts, $state, $init );
+			}
+			if ( $html === null ) {
+				$this->i = $start;
+				$html    = $expr ? $this->parse_child_expr( $scope ) : $this->parse_element( $scope );
+			}
+		} finally {
+			unset( $this->in_pick[ $state ] );
+		}
+
+		return $html;
+	}
+
+	/**
+	 * The scope copy $k of a state's panel is read in, or null when a const made from the item cannot be computed for it.
+	 *
+	 * @param array<string, array<string, mixed>> $group
+	 * @param array<string, mixed>                $scope
+	 * @return array<string, mixed>|null
+	 */
+	private function pick_scope( array $group, string $state, int $k, array $scope ): ?array {
+		$local           = $scope;
+		$local[ $state ] = $k;
+		foreach ( $group as $name => $pick ) {
+			$local[ $name ] = $pick['list'][ $k ] ?? null;
+		}
+		$first = reset( $group );
+		foreach ( $first['derive'] ?? array() as $step ) {
+			$lhs = $step['lhs'];
+			if ( $step['kind'] === 'fn' ) {
+				if ( array_key_exists( $lhs, $scope ) ) {
+					$local[ $lhs ] = $this->make_fn( $step['rhs'], $local );
+				}
+				continue;
+			}
+			if ( $step['kind'] === 'value' ) {
+				// A useMemo the prelude left unbound is computed here as well: every copy shows it, the starting one included.
+				$value = $this->eval_source( $step['rhs'], $local );
+				if ( $value === null && ( $scope[ $lhs ] ?? null ) !== null ) {
+					return null;
+				}
+				$local[ $lhs ] = $value;
+				continue;
+			}
+			$value = $this->eval_source( $step['rhs'], $local );
+			if ( $step['kind'] === 'object' ) {
+				$names = self::destructured_names( $lhs );
+			} else {
+				$names = array();
+				foreach ( explode( ',', trim( $lhs, '[] ' ) ) as $index => $piece ) {
+					$piece = trim( (string) preg_replace( '/=.*$/s', '', trim( $piece ) ) );
+					if ( $piece !== '' && ! str_starts_with( $piece, '...' ) ) {
+						$names[ $index ] = $piece;
+					}
+				}
+			}
+			if ( ! is_array( $value ) ) {
+				foreach ( $names as $alias ) {
+					if ( ( $scope[ $alias ] ?? null ) !== null ) {
+						return null;
+					}
+				}
+				continue;
+			}
+			foreach ( $names as $key => $alias ) {
+				$local[ $alias ] = $value[ $key ] ?? null;
+			}
+		}
+
+		return $local;
+	}
+
+	/**
+	 * The copies of a state's panel as the page holds them: every root element of copy k marked to show for k, hidden unless k
+	 * is where the state starts. A fragment, or a component with several roots, has every root marked; a copy with text outside
+	 * an element cannot be hidden, so null.
+	 *
+	 * The starting copy keeps the panel's ids. An id another copy repeats from it takes the copy's number (`id="del-h--2"`), and
+	 * what points at it from inside that copy follows (`for`, `aria-*`, `href="#…"`, `url(#…)`), so a label or a gradient in a copy
+	 * reaches its own copy's element. An id the copy has to itself (`id={\`panel-${active}\`}`) is kept, and the tabs' `aria-controls`
+	 * still find it.
+	 *
+	 * @param array<int, string> $parts
+	 */
+	private function pick_copies( array $parts, string $state, int $init ): ?string {
+		$ids = array();
+		if ( preg_match_all( '/\sid="([^"]*)"/', $parts[ $init ] ?? '', $found ) ) {
+			$ids = array_fill_keys( $found[1], true );
+		}
+		$html = '';
+		foreach ( $parts as $k => $part ) {
+			if ( $k !== $init && $ids !== array() ) {
+				$part = self::renumber_ids( $part, $ids, '--' . $k );
+			}
+			$roots = self::root_offsets( $part );
+			if ( $roots === null ) {
+				return null;
+			}
+			foreach ( array_reverse( $roots ) as $at ) {
+				$root = self::add_class( substr( $part, $at ), 'dxui-on-' . sanitize_html_class( $state ) . '--' . $k );
+				if ( $k !== $init ) {
+					$root = self::add_class( $root, 'hidden' );
+				}
+				$part = substr( $part, 0, $at ) . $root;
+			}
+			$html .= $part;
+		}
+
+		return $html;
+	}
+
+	/**
+	 * $html with each id in $ids suffixed, and the references to those ids inside it with them.
+	 *
+	 * @param array<string, bool> $ids
+	 */
+	private static function renumber_ids( string $html, array $ids, string $suffix ): string {
+		$map  = array();
+		$html = (string) preg_replace_callback(
+			'/(\sid=")([^"]*)(")/',
+			static function ( array $m ) use ( $ids, $suffix, &$map ): string {
+				if ( ! isset( $ids[ $m[2] ] ) ) {
+					return $m[0];
+				}
+				$map[ $m[2] ] = $m[2] . $suffix;
+				return $m[1] . $map[ $m[2] ] . $m[3];
+			},
+			$html
+		);
+		if ( $map === array() ) {
+			return $html;
+		}
+		$html = (string) preg_replace_callback(
+			'/(\s(?:for|headers|list|form|aria-(?:labelledby|describedby|controls|owns|activedescendant|details|errormessage|flowto))=")([^"]*)(")/',
+			static fn( array $m ): string => $m[1] . implode( ' ', array_map( static fn( string $id ): string => $map[ $id ] ?? $id, preg_split( '/\s+/', $m[2], -1, PREG_SPLIT_NO_EMPTY ) ?: array() ) ) . $m[3],
+			$html
+		);
+		$html = (string) preg_replace_callback(
+			'/(\s(?:href|xlink:href)="#)([^"]*)(")/',
+			static fn( array $m ): string => $m[1] . ( $map[ $m[2] ] ?? $m[2] ) . $m[3],
+			$html
+		);
+
+		return (string) preg_replace_callback(
+			'/(url\(\s*(?:&quot;|&#0?39;|[\'"])?#)([^)\'"&\s]+)/',
+			static fn( array $m ): string => $m[1] . ( $map[ $m[2] ] ?? $m[2] ),
+			$html
+		);
+	}
+
+	/**
+	 * Where each top-level element of $html starts, or null when there is text between them or the markup does not close.
+	 *
+	 * @return array<int, int>|null
+	 */
+	private static function root_offsets( string $html ): ?array {
+		static $void = array( 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr' );
+		$out   = array();
+		$depth = 0;
+		$len   = strlen( $html );
+		$i     = 0;
+		while ( $i < $len ) {
+			$lt = strpos( $html, '<', $i );
+			if ( $depth === 0 && trim( substr( $html, $i, ( $lt === false ? $len : $lt ) - $i ) ) !== '' ) {
+				return null;
+			}
+			if ( $lt === false ) {
+				break;
+			}
+			if ( substr( $html, $lt, 4 ) === '<!--' ) {
+				$close = strpos( $html, '-->', $lt );
+				if ( $close === false ) {
+					return null;
+				}
+				$i = $close + 3;
+				continue;
+			}
+			if ( ! preg_match( '/\G<(\/?)([a-zA-Z][\w:-]*)(?:[^>"\']|"[^"]*"|\'[^\']*\')*>/', $html, $tag, 0, $lt ) ) {
+				return null;
+			}
+			$i    = $lt + strlen( $tag[0] );
+			$name = strtolower( $tag[2] );
+			if ( $tag[1] === '/' ) {
+				if ( --$depth < 0 ) {
+					return null;
+				}
+				continue;
+			}
+			if ( $depth === 0 ) {
+				$out[] = $lt;
+			}
+			if ( in_array( $name, $void, true ) || str_ends_with( $tag[0], '/>' ) ) {
+				continue;
+			}
+			if ( in_array( $name, array( 'script', 'style', 'textarea', 'title' ), true ) ) {
+				$close = stripos( $html, '</' . $name, $i );
+				$gt    = $close === false ? false : strpos( $html, '>', $close );
+				if ( $gt === false ) {
+					return null;
+				}
+				$i = $gt + 1;
+				continue;
+			}
+			++$depth;
+		}
+
+		return $depth === 0 ? $out : null;
 	}
 
 	/**
@@ -2489,9 +3817,11 @@ final class Jsx_Compiler {
 		$scroll  = $this->scroll_states;
 		$derived = $this->derived;
 		$windows = $this->windows;
+		$picks   = $this->picks;
 
 		$scope = $this->bind_prelude( $code, $scope );
 
+		$this->picks         = $picks;
 		$this->setters       = $setters;
 		$this->toggles       = $toggles;
 		$this->driven        = $driven;
@@ -3213,62 +4543,11 @@ final class Jsx_Compiler {
 		return $out;
 	}
 
+	/**
+	 * Where the bracket at $open closes, or -1. JSX text is text: a quote in it opens no string (Jsx_Scan).
+	 */
 	private function match_pair( string $src, int $open ): int {
-		$pairs = array(
-			'(' => ')',
-			'[' => ']',
-			'{' => '}',
-		);
-		$open_ch = $src[ $open ];
-		if ( ! isset( $pairs[ $open_ch ] ) ) {
-			return -1;
-		}
-		$stack     = array( $pairs[ $open_ch ] );
-		$length    = strlen( $src );
-		$in_string = '';
-		$escape    = false;
-		for ( $i = $open + 1; $i < $length; $i++ ) {
-			$char = $src[ $i ];
-			if ( $in_string !== '' ) {
-				if ( $escape ) {
-					$escape = false;
-					continue;
-				}
-				if ( $char === '\\' && $in_string !== '`' ) {
-					$escape = true;
-					continue;
-				}
-				if ( $char === $in_string ) {
-					$in_string = '';
-				}
-				continue;
-			}
-			if ( $char === '"' || $char === '`' ) {
-				$in_string = $char;
-				continue;
-			}
-			if ( $char === "'" ) {
-				$prev = $i > 0 ? $src[ $i - 1 ] : '';
-				$nxt  = $i + 1 < $length ? $src[ $i + 1 ] : '';
-				if ( preg_match( '/[A-Za-z]/', $prev ) && preg_match( '/[A-Za-z]/', $nxt ) ) {
-					continue;
-				}
-				$in_string = "'";
-				continue;
-			}
-			if ( isset( $pairs[ $char ] ) ) {
-				$stack[] = $pairs[ $char ];
-				continue;
-			}
-			if ( $stack !== array() && $char === $stack[ count( $stack ) - 1 ] ) {
-				array_pop( $stack );
-				if ( $stack === array() ) {
-					return $i;
-				}
-			}
-		}
-
-		return -1;
+		return Jsx_Scan::close( $src, $open );
 	}
 
 	/**
@@ -3330,6 +4609,9 @@ final class Jsx_Compiler {
 			'driven'         => $this->driven,
 			'state_init'     => $this->state_init,
 			'windows'        => $this->windows,
+			'picks'          => $this->picks,
+			'pick_panels'    => $this->pick_panels,
+			'in_pick'        => $this->in_pick,
 		);
 		try {
 			$html = $this->parse_jsx( $scope );
@@ -3858,6 +5140,10 @@ final class Jsx_Compiler {
 		if ( $this->peek() !== '<' ) {
 			return '';
 		}
+		// The panel of an item a state picks: written once per item (pick_panel()).
+		if ( isset( $this->pick_panels['at'][ $this->i ] ) && ! isset( $this->in_pick[ $this->pick_panels['at'][ $this->i ] ] ) && $this->src === $this->pick_panels['src'] ) {
+			return $this->pick_panel( $this->pick_panels['at'][ $this->i ], $scope );
+		}
 		++$this->i;
 		if ( $this->peek() === '>' ) {
 			++$this->i;
@@ -3964,9 +5250,31 @@ final class Jsx_Compiler {
 			$pushed = true;
 		}
 
+		$raw      = in_array( $name, array( 'style', 'script' ), true );
 		$children = '';
 		if ( ! $self ) {
-			$children = $this->parse_children( $scope, $name );
+			$was            = $this->raw_text;
+			$this->raw_text = $was || $raw;
+			$children       = $this->parse_children( $scope, $name );
+			$this->raw_text = $was;
+		}
+		/*
+		 * React's dangerouslySetInnerHTML on an element is its content, as
+		 * HTML. It was written as an attribute of that name holding the
+		 * content's words, so `<div dangerouslySetInnerHTML={{ __html:
+		 * "<strong>Bold</strong> more" }} />` lost its markup and a <style>
+		 * given its rules this way was empty. A component's prop of the same
+		 * name is the component's to read.
+		 */
+		if ( array_key_exists( 'dangerouslySetInnerHTML', $attrs ) && $name !== '' && ctype_lower( $name[0] ) ) {
+			$inner = $attrs['dangerouslySetInnerHTML'];
+			unset( $attrs['dangerouslySetInnerHTML'] );
+			if ( trim( $children ) === '' && is_array( $inner ) && is_scalar( $inner['__html'] ?? null ) ) {
+				$children = (string) $inner['__html'];
+			}
+		}
+		if ( $raw ) {
+			$children = self::raw_text( $children );
 		}
 
 		if ( $context !== '' ) {
@@ -4048,6 +5356,10 @@ final class Jsx_Compiler {
 	private function parse_child_expr( array $scope ): string {
 		if ( $this->peek() !== '{' ) {
 			return '';
+		}
+		// A child expression that is the panel of an item a state picks: written once per item (pick_panel()).
+		if ( isset( $this->pick_panels['at'][ $this->i ] ) && ! isset( $this->in_pick[ $this->pick_panels['at'][ $this->i ] ] ) && $this->src === $this->pick_panels['src'] ) {
+			return $this->pick_panel( $this->pick_panels['at'][ $this->i ], $scope, true );
 		}
 		$brace = $this->i;
 		++$this->i;
@@ -6321,16 +7633,160 @@ final class Jsx_Compiler {
 	}
 
 	/**
+	 * A counter as the span Motion_Runtime counts up, its text the final value.
+	 *
+	 * The number is the first of `value` (a design's own counter), `end`
+	 * (react-countup), `to` and `target` that holds one: only `value` was read,
+	 * so `<CountUp end={500} suffix="+" />` came out as "0+". `prefix`,
+	 * `decimals` and `separator` are read as react-countup reads them and
+	 * written only when they say something, so a plain counter keeps the shape
+	 * dx-ui/countup holds. Without `decimals` the runtime keeps the digits the
+	 * number was written with. The class is the design's (countup_class()).
+	 *
 	 * @param array<string, mixed> $attrs
 	 */
 	private function builtin_countup( array $attrs ): string {
-		$value  = $attrs['value'] ?? 0;
+		$class = esc_attr( $this->countup_class( $attrs ) );
+		$raw   = null;
+		foreach ( array( 'value', 'end', 'to', 'target' ) as $key ) {
+			if ( isset( $attrs[ $key ] ) && is_numeric( $this->stringify_attr( $attrs[ $key ] ) ) ) {
+				$raw = $this->stringify_attr( $attrs[ $key ] );
+				break;
+			}
+		}
 		$suffix = $this->stringify_attr( $attrs['suffix'] ?? '' );
-		$num    = is_numeric( $value ) ? (float) $value : 0;
-		$shown  = $this->stringify_attr( $value );
-		return '<span class="rv-num" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '">'
-			. esc_html( $shown . $suffix )
-			. '<span class="sr-only">' . esc_html( $shown . $suffix ) . '</span></span>';
+		$prefix = $this->stringify_attr( $attrs['prefix'] ?? '' );
+		$extra  = $prefix !== '' ? ' data-prefix="' . esc_attr( $prefix ) . '"' : '';
+		if ( $raw === null ) {
+			// Nothing to count ("24/7"): the text as written, which the runtime
+			// would otherwise have counted to 0.
+			$shown = $this->stringify_attr( $attrs['value'] ?? ( $attrs['end'] ?? 0 ) );
+
+			return '<span class="' . $class . '">' . esc_html( $prefix . $shown . $suffix ) . '</span>';
+		}
+		$num      = (float) $raw;
+		$written  = preg_match( '/^-?\d*\.(\d+)$/', trim( $raw ), $m ) ? strlen( $m[1] ) : 0;
+		$decimals = isset( $attrs['decimals'] ) && is_numeric( $this->stringify_attr( $attrs['decimals'] ) )
+			? max( 0, min( 10, (int) $this->stringify_attr( $attrs['decimals'] ) ) )
+			: $written;
+		$sep      = isset( $attrs['separator'] ) ? $this->stringify_attr( $attrs['separator'] ) : null;
+		$shown    = number_format( $num, $decimals, '.', $sep ?? '' );
+		// The runtime takes the digits data-countup has ("4.90" is written "4.9").
+		$carried = preg_match( '/\.(\d+)$/', (string) $num, $m ) ? strlen( $m[1] ) : 0;
+		if ( $decimals !== $carried ) {
+			$extra .= ' data-decimals="' . $decimals . '"';
+		}
+		if ( $sep !== null ) {
+			$extra .= ' data-separator="' . esc_attr( $sep ) . '"';
+		}
+		$text = $prefix . $shown . $suffix;
+
+		return '<span class="' . $class . '" data-countup="' . esc_attr( (string) $num ) . '" data-suffix="' . esc_attr( $suffix ) . '"' . $extra . '>'
+			. esc_html( $text )
+			. '<span class="sr-only">' . esc_html( $text ) . '</span></span>';
+	}
+
+	/**
+	 * The class a counter is drawn with: the one the design gave it.
+	 *
+	 * The builtin wrote `rv-num` whatever the design said, so a counter
+	 * styled `text-5xl font-bold text-primary`, on its own CountUp's element
+	 * or in react-countup's `className`, lost its size, weight and colour.
+	 * A design's own CountUp gives the class its returned element has, when
+	 * the source says it plainly (a literal, or the `className` it is
+	 * handed); react-countup gives its `className`. `rv-num` is left only
+	 * where neither says anything, as before.
+	 *
+	 * @param array<string, mixed> $attrs
+	 */
+	private function countup_class( array $attrs ): string {
+		$given = self::plain_class( $this->stringify_attr( $attrs['className'] ?? $attrs['class'] ?? '' ) );
+		if ( isset( $this->components['CountUp'] ) ) {
+			$given = $this->root_class( $this->extract_return_jsx( $this->components['CountUp'] ), $given );
+		}
+
+		return $given !== '' ? $given : 'rv-num';
+	}
+
+	/**
+	 * The class on the element a component returns, as its JSX states it,
+	 * or '' when it states none or one only a render could tell.
+	 *
+	 * The last `className` (or `class`) in the opening tag counts, as in
+	 * React, and a `{...spread}` after it passes on the `className` the
+	 * component was handed when there is one.
+	 *
+	 * @param string $jsx   The returned JSX, from its opening `<`.
+	 * @param string $given The `className` the component was handed.
+	 */
+	private function root_class( string $jsx, string $given ): string {
+		if ( 1 !== preg_match( '/^<[A-Za-z][\w.:-]*/', $jsx, $tag ) ) {
+			return '';
+		}
+		$len   = strlen( $jsx );
+		$i     = strlen( $tag[0] );
+		$class = '';
+		while ( $i < $len ) {
+			$c = $jsx[ $i ];
+			if ( $c === '>' || ( $c === '/' && ( $jsx[ $i + 1 ] ?? '' ) === '>' ) ) {
+				return $class;
+			}
+			if ( $c === '"' || $c === "'" ) {
+				$end = strpos( $jsx, $c, $i + 1 );
+				if ( false === $end ) {
+					return '';
+				}
+				$i = $end + 1;
+				continue;
+			}
+			if ( $c === '{' ) {
+				$end = Jsx_Scan::close( $jsx, $i );
+				if ( $end < 0 ) {
+					return '';
+				}
+				if ( $given !== '' && 1 === preg_match( '/^\{\s*\.\.\./', substr( $jsx, $i, 8 ) ) ) {
+					$class = $given;
+				}
+				$i = $end + 1;
+				continue;
+			}
+			if ( ctype_space( $jsx[ $i - 1 ] ) && 1 === preg_match( '/\G(?:className|class)\s*=\s*/', $jsx, $m, 0, $i ) ) {
+				$at = $i + strlen( $m[0] );
+				$q  = $jsx[ $at ] ?? '';
+				if ( $q === '"' || $q === "'" ) {
+					$end = strpos( $jsx, $q, $at + 1 );
+					if ( false === $end ) {
+						return '';
+					}
+					$class = self::plain_class( substr( $jsx, $at + 1, $end - $at - 1 ) );
+					$i     = $end + 1;
+					continue;
+				}
+				if ( $q !== '{' ) {
+					return '';
+				}
+				$end = Jsx_Scan::close( $jsx, $at );
+				if ( $end < 0 ) {
+					return '';
+				}
+				$expr  = trim( substr( $jsx, $at + 1, $end - $at - 1 ) );
+				$class = match ( true ) {
+					1 === preg_match( '/^(["\'`])([^"\'`$\\\\]*)\1$/', $expr, $lit ) => self::plain_class( $lit[2] ),
+					$expr === 'className' => $given,
+					default => '',
+				};
+				$i = $end + 1;
+				continue;
+			}
+			++$i;
+		}
+
+		return '';
+	}
+
+	/** A class list on one line, or '' for none. */
+	private static function plain_class( string $class ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', $class ) );
 	}
 
 	/**
@@ -6387,6 +7843,26 @@ final class Jsx_Compiler {
 			}
 			if ( $lname === 'htmlfor' ) {
 				$name = 'for';
+			}
+			/*
+			 * A name is written as it is, so only a name that is one: a key
+			 * spread onto the element (`{...extra}`) can hold anything, and
+			 * `"x onmouseover=alert(1) y"` became three attributes, one of them
+			 * a script; `'"><img src=x onerror=…>'` closed the tag. Such a key
+			 * is left out and said.
+			 */
+			if ( 1 !== preg_match( '/^[A-Za-z_:][A-Za-z0-9_:.\-]*$/', (string) $name ) ) {
+				$this->note_unevaluated( 'attribute-name', (string) $name );
+				continue;
+			}
+			/*
+			 * An event handler is React's, never markup: React attaches a
+			 * function and writes no `on…` attribute, and refuses a string.
+			 * A function is dropped below; a string — `onError="…"`, or one
+			 * spread onto the element — was written as an inline script.
+			 */
+			if ( 1 === preg_match( '/^on[a-z]+$/', $lname ) ) {
+				continue;
 			}
 			/*
 			 * React stringifies booleans on aria-* and data-*:
@@ -8711,6 +10187,21 @@ final class Jsx_Compiler {
 	}
 
 	private function esc_text( string $text ): string {
+		if ( $this->raw_text ) {
+			return $text;
+		}
+
 		return htmlspecialchars( $text, ENT_NOQUOTES | ENT_HTML5, 'UTF-8', false );
+	}
+
+	/**
+	 * The text of a <style> or <script> as written, with every `</` before a
+	 * letter written `<\/` so it cannot end the element early: a browser ends
+	 * it at its own end tag, and libxml, which reads the page on its way to
+	 * blocks, at any end tag (`content: "</b>"` lost its `</b>`). In a CSS,
+	 * JSON or script string the two read the same.
+	 */
+	public static function raw_text( string $text ): string {
+		return (string) preg_replace( '#</(?=[a-z])#i', '<\\\\/', $text );
 	}
 }

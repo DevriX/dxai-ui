@@ -191,6 +191,53 @@ $differ = array_keys( array_diff_assoc( $by_rounds !== array() ? $capture( $by_r
 $expect( 'and every one of them as the save at once left it: content, palette, hoisted CSS, design names, stylesheet', $once !== array() && $differ === array(), 'differ: ' . implode( ', ', $differ ) );
 $expect( 'its answer reports the same pages, tokens and hoisting', $by_rounds !== array() && ( $by_rounds['tokens'] ?? null ) == ( $again['tokens'] ?? null ) && ( $by_rounds['hoisted'] ?? null ) == ( $again['hoisted'] ?? null ), wp_json_encode( array( $by_rounds['tokens'] ?? null, $again['tokens'] ?? null ) ) );
 
+echo "\n2b. The round that keeps the import's snapshot, run again after PHP stopped\n";
+// PHP can stop after a round wrote the snapshot and before its state reached the next request: that request runs the same round
+// again. The import keeps one snapshot, and the snapshots of the imports before it are not pruned for a copy of this one.
+$home      = (int) ( $by_rounds['page_id'] ?? 0 );
+$snapshots = static fn(): array => array_map(
+	'intval',
+	get_posts(
+		array(
+			'post_type'        => DX_UI\Content\Content_Types::CONVERSION,
+			'post_status'      => 'any',
+			'posts_per_page'   => -1,
+			'fields'           => 'ids',
+			'orderby'          => 'ID',
+			'order'            => 'DESC',
+			'suppress_filters' => true,
+			'meta_key'         => '_dx_ui_page_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'meta_value'       => (string) $home, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		)
+	)
+);
+$earlier   = $snapshots();
+$keep      = static fn(): int => 3;
+add_filter( 'dx_ui_snapshots_kept', $keep );
+$steps      = (array) ( new ReflectionClass( Structure_Repository::class ) )->getConstant( 'TAIL_STEPS' );
+$conversion = (int) array_search( 'conversion', $steps, true );
+$state      = array();
+$rounds     = 0;
+$replayed   = 0;
+do {
+	++$rounds;
+	$before = $state;
+	$step   = ( new Structure_Repository() )->save_round( $input, $before, 0.000001 );
+	if ( 0 === $replayed && is_array( $step ) && (int) ( $before['run']['tail']['step'] ?? -1 ) === $conversion ) {
+		// This round wrote the snapshot; its answer never arrived, so the next request runs it again from the same state.
+		$step     = ( new Structure_Repository() )->save_round( $input, $before, 0.000001 );
+		$replayed = $rounds;
+	}
+	$state = is_array( $step ) ? (array) json_decode( (string) wp_json_encode( $step ), true ) : array();
+} while ( is_array( $step ) && empty( $step['done'] ) && $rounds < 400 );
+remove_filter( 'dx_ui_snapshots_kept', $keep );
+$after = $snapshots();
+$mine  = array_values( array_diff( $after, $earlier ) );
+$expect( 'the import is done, its snapshot round run twice', is_array( $step ) && ! empty( $step['done'] ) && $replayed > 0, is_wp_error( $step ) ? $step->get_error_message() : 'replayed in round ' . $replayed );
+$expect( 'it keeps one snapshot, not one per run of the round', count( $mine ) === 1, 'new snapshots: ' . wp_json_encode( $mine ) );
+$expect( '…the one its answer names', count( $mine ) === 1 && (int) ( $step['created']['conversion_id'] ?? 0 ) === $mine[0], wp_json_encode( array( $step['created']['conversion_id'] ?? null, $mine ) ) );
+$expect( 'and the imports before it keep theirs, as many as are kept (3): only the oldest goes', count( $earlier ) >= 2 && $after === array_merge( $mine, array_slice( $earlier, 0, 2 ) ), wp_json_encode( array( 'before' => $earlier, 'after' => $after ) ) );
+
 // --- 3. Through the REST routes ---------------------------------------------------------------------------------------------------
 echo "\n3. The import screen's requests, in rounds\n";
 $short = static fn(): float => 0.000001;

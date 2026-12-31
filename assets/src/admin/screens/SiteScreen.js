@@ -1,4 +1,4 @@
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import Page from '../components/Page';
 import Template from '../components/Template';
 import Libraries from '../components/Libraries';
@@ -11,8 +11,11 @@ import { config, link } from '../router';
  */
 export default function SiteScreen() {
 	const meta = config.theme
-		/* translators: %s: the active theme's name. */
-		? __( 'The site’s template and what the imports made for the whole site.', 'dx-ui' ) + ' ' + __( 'Theme:', 'dx-ui' ) + ' ' + config.theme
+		? sprintf(
+			/* translators: %s: the active theme's name. */
+			__( 'The site’s template and what the imports made for the whole site. Theme: %s', 'dx-ui' ),
+			config.theme
+		)
 		: __( 'The site’s template and what the imports made for the whole site.', 'dx-ui' );
 	const actions = (
 		<>

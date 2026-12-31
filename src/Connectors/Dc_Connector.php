@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DX_UI\Connectors;
 
+use DX_UI\Compiler\Css_Scoper;
 use DX_UI\Media\Asset_Harvester;
 
 /**
@@ -233,8 +234,9 @@ final class Dc_Connector {
 			if ( preg_match( '/<title>([\s\S]*?)<\/title>/i', $helmet, $tm ) === 1 ) {
 				$out['title'] = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 			}
-			if ( preg_match_all( '/<style\b[^>]*>([\s\S]*?)<\/style>/i', $helmet, $sm ) ) {
-				$out['style'] = trim( implode( "\n", $sm[1] ) );
+			$styles = Css_Scoper::style_elements( $helmet );
+			if ( $styles !== array() ) {
+				$out['style'] = trim( implode( "\n", $styles ) );
 			}
 			if ( preg_match_all( '/<link\b[^>]*>/i', $helmet, $lm ) ) {
 				$out['links'] = $lm[0];

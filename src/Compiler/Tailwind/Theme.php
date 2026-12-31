@@ -1095,6 +1095,16 @@ final class Theme {
 	}
 
 	/**
+	 * The `@keyframes` of Tailwind's default theme (spin, ping, pulse, bounce), as keyframes() gives them where the design names
+	 * none of its own. Tailwind writes one only where something animates with it, and so does Tailwind_Purger::compile().
+	 *
+	 * @return array<string, string>
+	 */
+	public static function default_keyframes(): array {
+		return self::KEYFRAMES;
+	}
+
+	/**
 	 * The `@theme` declarations, ready to drop inside a rule of the caller's
 	 * choosing. Only what the design declared: its `:root` block is emitted
 	 * separately, and re-emitting it here would shadow the `.dark` override.

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DX_UI\Support;
 
+use DX_UI\Compiler\Page_Css_Trim;
 use DX_UI\Media\Font_Host;
 use DX_UI\Theme\Theme_Fonts;
 use DX_UI\Theme\Theme_Trim;
@@ -31,7 +32,7 @@ final class Speed {
 	/**
 	 * One design's fonts.
 	 *
-	 * @return array{state:string, families:array<int, string>, files:int, bytes:int}
+	 * @return array{state:string, families:array<int, string>, files:int, bytes:int, page:array{files:int, bytes:int}, managed:bool, follows:bool, theme:array<string, string>}
 	 */
 	public static function fonts( int $home ): array {
 		$sheet  = Upload_Paths::for_meta( $home, '_dx_ui_css_url' );
@@ -49,12 +50,27 @@ final class Speed {
 		}
 		$files = array();
 		$bytes = 0;
-		if ( $state !== 'none' && $sheet['path'] !== '' && is_readable( $sheet['path'] ) && preg_match_all( '#url\(fonts/([0-9a-f]{20}\.[a-z0-9]+)\)#', (string) file_get_contents( $sheet['path'] ), $m ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$css   = $state !== 'none' && $sheet['path'] !== '' && is_readable( $sheet['path'] ) ? (string) file_get_contents( $sheet['path'] ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( $css !== '' && preg_match_all( '#url\(fonts/([0-9a-f]{20}\.[a-z0-9]+)\)#', $css, $m ) ) {
 			foreach ( array_unique( $m[1] ) as $file ) {
 				$path = Upload_Paths::path( Upload_Paths::DIR . '/fonts/' . $file );
 				if ( $path !== '' && is_file( $path ) ) {
-					$files[] = $file;
-					$bytes  += (int) filesize( $path );
+					$files[ $file ] = (int) filesize( $path );
+					$bytes         += $files[ $file ];
+				}
+			}
+		}
+		/*
+		 * Google declares a family once per subset (cyrillic, greek, vietnamese, latin-ext, latin), and a browser downloads
+		 * the file of a subset only when the page shows a character of its unicode-range: of a design's files, those its
+		 * Home's characters ask for (at most: a weight the page never draws is not downloaded either).
+		 */
+		$page = array();
+		if ( $files !== array() && preg_match_all( '/@font-face\s*\{([^}]*)\}/i', $css, $faces ) ) {
+			$chars = Page_Css_Trim::tokens( get_the_title( $home ) . "\n" . (string) get_post_field( 'post_content', $home ) )['chars'];
+			foreach ( $faces[1] as $body ) {
+				if ( preg_match( '#url\(fonts/([0-9a-f]{20}\.[a-z0-9]+)\)#', $body, $u ) === 1 && isset( $files[ $u[1] ] ) && Page_Css_Trim::face_needed( $body, $chars ) ) {
+					$page[ $u[1] ] = $files[ $u[1] ];
 				}
 			}
 		}
@@ -66,6 +82,11 @@ final class Speed {
 			'families' => array_values( array_unique( $names ) ),
 			'files'    => count( $files ),
 			'bytes'    => $bytes,
+			// Of those, the files the Home's characters ask for (Google's subsets): what a visitor downloads at most.
+			'page'     => array(
+				'files' => count( $page ),
+				'bytes' => array_sum( $page ),
+			),
 			// The theme lets the site choose its fonts: whether this design is drawn in them, and which they are.
 			'managed'  => $theme !== null,
 			'follows'  => $theme !== null && Theme_Fonts::follows( $home ),
@@ -126,7 +147,7 @@ final class Speed {
 	/**
 	 * The theme's stylesheet as it is printed: whether it is trimmed, and what the last pages came to.
 	 *
-	 * @return array{enabled:bool, pages:array<int, array{id:int, title:string, before:int, after:int, at:int}>}
+	 * @return array{enabled:bool, reaches:bool, pages:array<int, array{id:int, title:string, before:int, after:int, at:int}>}
 	 */
 	public static function trim(): array {
 		$stats = get_option( Theme_Trim::STATS, array() );
@@ -145,7 +166,12 @@ final class Speed {
 		}
 		usort( $pages, static fn( $a, $b ) => $b['at'] <=> $a['at'] );
 
-		return array( 'enabled' => Theme_Trim::enabled(), 'pages' => array_slice( $pages, 0, 8 ) );
+		return array(
+			'enabled' => Theme_Trim::enabled(),
+			// Whether a page that shows a design is drawn by the theme: on the DX templates the theme's sheet is not printed at all.
+			'reaches' => Theme_Trim::reaches(),
+			'pages'   => array_slice( $pages, 0, 8 ),
+		);
 	}
 
 	public static function set_trim( bool $on ): void {

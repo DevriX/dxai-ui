@@ -98,7 +98,7 @@ final class Style_Rules {
 	private const SITE_GENERATION = 'dx_ui_rules_site_generation';
 
 	/** Bumped when the shape of the cached data changes. */
-	private const CACHE_SCHEMA = 17;
+	private const CACHE_SCHEMA = 18;
 
 	/**
 	 * Native blocks whose wrapper is not the element the design styled (Native_Blocks): the marker class the wrapper
@@ -761,7 +761,7 @@ final class Style_Rules {
 		$utilities = self::live_utilities( $acc['tokens'], array_keys( $acc['seen'] ), $acc['toggles'] );
 		$part_util = self::part_utilities( $acc['part_tokens'], array_keys( $acc['seen'] ), $acc['toggles'] );
 		$data      = array(
-			'rules'          => self::part_base_css( $acc['parts'] ) . self::icon_css( $acc, $post_id ) . self::rules_css( $post_id, $acc['rules'], $acc['presets'] ) . self::part_rules_css( $acc['part_rules'] ) . self::overrides( $acc['own'], $utilities ),
+			'rules'          => self::part_base_css( $acc['parts'] ) . self::icon_css( $acc, $post_id ) . self::rules_css( $post_id, $acc['rules'], $acc['presets'], $acc['fills'] ) . self::part_rules_css( $acc['part_rules'] ) . self::overrides( $acc['own'], $utilities ),
 			'utilities'      => $utilities,
 			'part_utilities' => $part_util,
 			'utility_css'    => Utility_Classes::css_for_classes( $utilities ) . self::part_utility_css( $part_util, false ),
@@ -932,36 +932,64 @@ final class Style_Rules {
 	 * The dxs- rules and the preset colour fallbacks of a post.
 	 *
 	 * @param array<string, string> $rules
-	 * @param array<string, bool>   $presets
+	 * @param array<string, bool>   $presets Text colour preset slugs.
+	 * @param array<string, bool>   $fills   Background colour preset slugs.
 	 */
-	private static function rules_css( int $post_id, array $rules, array $presets ): string {
+	private static function rules_css( int $post_id, array $rules, array $presets, array $fills = array() ): string {
 		$out = '';
 		foreach ( $rules as $class => $css ) {
 			$out .= self::rule( $class, $css );
 		}
 
-		/*
-		 * A preset text colour names the site's CURRENT brand palette. For a
-		 * page whose design is not the brand (another design was imported
-		 * after it), `has-accent-color` would take the new brand's accent; the
-		 * page's own tokens are still defined in its stylesheet, so point the
-		 * classes back at them, inside the page's scope only.
-		 */
 		$brand_of = \DX_UI\Structures\Design_Attach::attached( $post_id ) ? \DX_UI\Structures\Design_Attach::source_for( $post_id ) : $post_id;
-		if ( $presets !== array() && ! Token_Styles::is_brand( $brand_of ) ) {
-			$scope = self::preset_scope( $post_id );
-			// Only the design's own colours have a token to point at. A theme colour a block was given (a design
-			// fitted to its theme, Theme_Class_Swap) is the theme's preset, and a rule here would blank it.
-			$palette = get_post_meta( $scope, Token_Styles::META, true );
-			$own     = array();
-			foreach ( is_array( $palette['colors'] ?? null ) ? $palette['colors'] : array() as $row ) {
-				$own[ (string) ( is_array( $row ) ? ( $row['slug'] ?? '' ) : '' ) ] = true;
+		if ( ( $presets !== array() || $fills !== array() ) && ! Token_Styles::is_brand( $brand_of ) ) {
+			$out .= self::preset_fallback_css( self::preset_scope( $post_id ), $presets, $fills );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The preset colours of a design's blocks pointed back at the design's own tokens, inside its scope — for
+	 * a design that is not the site's brand.
+	 *
+	 * A preset names the site's CURRENT brand palette. For a page whose design is not the brand (another
+	 * design was imported after it), `has-accent-color` would take the new brand's accent, and a colour the
+	 * new palette lacks is no colour at all; the page's own tokens are still defined in its stylesheet, so the
+	 * classes point back at them. A background preset (Background_Color, Button and Library_Style write one
+	 * where the site's palette had the design's colour) had no such rule, and a band whose colour the new
+	 * brand lacks lost its background: light text on white.
+	 *
+	 * Only the design's own colours have a token to point at. A theme colour a block was given (a design
+	 * fitted to its theme, Theme_Class_Swap) is the theme's preset, and a rule here would blank it:
+	 * `var(--dxui-contrast)` is defined nowhere.
+	 *
+	 * @param int                 $scope   The design's scope (the page whose palette, Token_Styles::META, holds its colours).
+	 * @param array<string, bool> $text    Text colour preset slugs.
+	 * @param array<string, bool> $fills   Background colour preset slugs.
+	 * @param string              $prefix  Put before each selector (for more specificity).
+	 */
+	public static function preset_fallback_css( int $scope, array $text, array $fills, string $prefix = '' ): string {
+		if ( $scope < 1 || ( $text === array() && $fills === array() ) ) {
+			return '';
+		}
+		$palette = get_post_meta( $scope, Token_Styles::META, true );
+		$own     = array();
+		foreach ( is_array( $palette['colors'] ?? null ) ? $palette['colors'] : array() as $row ) {
+			$own[ (string) ( is_array( $row ) ? ( $row['slug'] ?? '' ) : '' ) ] = true;
+		}
+		$ours = static fn( string $slug ): bool => $slug !== '' && ( $own === array() || isset( $own[ $slug ] ) );
+		$out  = '';
+		foreach ( array_keys( $text ) as $slug ) {
+			$slug = (string) $slug;
+			if ( $ours( $slug ) ) {
+				$out .= $prefix . '.dx-ui.dx-ui--' . $scope . ' .has-' . $slug . '-color{color:var(--dxui-' . $slug . '--fg,var(--dxui-' . $slug . ')) !important}';
 			}
-			foreach ( array_keys( $presets ) as $slug ) {
-				if ( $own !== array() && ! isset( $own[ $slug ] ) ) {
-					continue;
-				}
-				$out .= '.dx-ui.dx-ui--' . $scope . ' .has-' . $slug . '-color{color:var(--dxui-' . $slug . '--fg,var(--dxui-' . $slug . ')) !important}';
+		}
+		foreach ( array_keys( $fills ) as $slug ) {
+			$slug = (string) $slug;
+			if ( $ours( $slug ) ) {
+				$out .= $prefix . '.dx-ui.dx-ui--' . $scope . ' .has-' . $slug . '-background-color{background-color:var(--dxui-' . $slug . ') !important}';
 			}
 		}
 
@@ -1189,12 +1217,14 @@ final class Style_Rules {
 	/**
 	 * What a collection pass fills in.
 	 *
-	 * @return array{rules: array<string, string>, presets: array<string, bool>, seen: array<int, bool>, tokens: array<string, bool>, toggles: array<string, bool>, own: array<int, array{dxs:string, css:string, classes:array<int, string>}>}
+	 * @return array{rules: array<string, string>, presets: array<string, bool>, fills: array<string, bool>, seen: array<int, bool>, tokens: array<string, bool>, toggles: array<string, bool>, own: array<int, array{dxs:string, css:string, classes:array<int, string>}>}
 	 */
 	private static function accumulator(): array {
 		return array(
 			'rules'   => array(),
 			'presets' => array(),
+			// Background colour presets, as `presets` holds the text colours.
+			'fills'   => array(),
 			'seen'    => array(),
 			'tokens'  => array(),
 			'toggles' => array(),
@@ -1316,6 +1346,9 @@ final class Style_Rules {
 		}
 		if ( ! empty( $attrs['textColor'] ) && is_string( $attrs['textColor'] ) ) {
 			$acc['presets'][ sanitize_key( $attrs['textColor'] ) ] = true;
+		}
+		if ( ! empty( $attrs['backgroundColor'] ) && is_string( $attrs['backgroundColor'] ) ) {
+			$acc['fills'][ sanitize_key( $attrs['backgroundColor'] ) ] = true;
 		}
 		$name = (string) ( $block['blockName'] ?? '' );
 		if ( $name === 'core/template-part' && ! empty( $attrs['slug'] ) ) {

@@ -942,39 +942,29 @@ final class Design_Coverage {
 	/**
 	 * The markup a page will serve, template parts included.
 	 *
-	 * A page references its header and footer instead of holding them, so
+	 * A page does not hold its header and footer: it references them, or the
+	 * DX template draws them around its content (Page_Chrome::as_read()). So
 	 * reading `post_content` alone loses every SVG, marker and image in the
-	 * design's chrome — which is where a nav's icons live.
+	 * design's chrome — which is where a nav's icons and the logo live.
 	 *
 	 * @param array<string, mixed> $result
 	 */
 	private function page_markup( int $page_id, array $result ): string {
 		$content = (string) get_post_field( 'post_content', $page_id );
-		$parts   = array( $content );
+		$around  = \DX_UI\Chrome\Page_Chrome::as_read( $page_id, $content );
+		$parts   = array( $content, $around['markup'], $around['rendered'] );
 
-		if ( preg_match_all( '/<!--\s+wp:template-part\s+(\{.*?\})\s+\/-->/', $content, $m ) ) {
+		if ( preg_match_all( '/<!--\s+wp:template-part\s+(\{.*?\})\s+\/-->/', $content . $around['markup'], $m ) ) {
 			foreach ( $m[1] as $json ) {
 				$attrs = json_decode( (string) $json, true );
 				$slug  = is_array( $attrs ) ? (string) ( $attrs['slug'] ?? '' ) : '';
 				if ( $slug === '' ) {
 					continue;
 				}
-				$posts = get_posts(
-					array(
-						'post_type'      => 'wp_template_part',
-						'post_status'    => 'any',
-						'name'           => $slug,
-						'posts_per_page' => 1,
-						'fields'         => 'ids',
-					)
-				);
-				if ( $posts !== array() ) {
-					$parts[] = (string) get_post_field( 'post_content', (int) $posts[0] );
-					continue;
-				}
-				// A part that lives in the theme's own files has no post.
-				foreach ( get_block_templates( array( 'slug__in' => array( $slug ) ), 'wp_template_part' ) as $part ) {
-					$parts[] = (string) ( $part->content ?? '' );
+				// As core draws the reference: the active theme's published part, else its file (Page_Chrome::part_content()).
+				$read = \DX_UI\Chrome\Page_Chrome::part_content( $slug, is_string( $attrs['theme'] ?? null ) ? $attrs['theme'] : '' );
+				if ( null !== $read ) {
+					$parts[] = $read;
 				}
 			}
 		}

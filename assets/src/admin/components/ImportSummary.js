@@ -1,5 +1,6 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { CHROME_INSTALL, CHROME_KEEP, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts } from '../importFlow';
+import { CHROME_INSTALL, CHROME_KEEP, auditFindings, homeFindingLink, pageAudits, brandApplyUrl, brandLine, chromeOutcome, chromeReport, formatDuration, keptSentence, summaryCounts, summaryProblems } from '../importFlow';
+import CheckFinding from './CheckFinding';
 import './import.css';
 
 /**
@@ -143,6 +144,26 @@ function ChromeRows( { report, outcome, menusUrl, widgetsUrl } ) {
  * The end of an import: what exists now, where to go to see or change it,
  * and — as plainly as the successes — what did not work.
  */
+/**
+ * Which pages a count is, when it is more than the design's page: the design page, its routes, the pages built from the menu.
+ *
+ * @param {Object} kinds main, extra and crawled (summaryCounts()'s `made` or `again`).
+ */
+function pageKinds( kinds ) {
+	if ( ! kinds || ( ! kinds.extra && ! kinds.crawled ) ) {
+		return null;
+	}
+	return (
+		<em>
+			{ [
+				kinds.main ? __( '1 design page', 'dx-ui' ) : '',
+				kinds.extra ? sprintf( /* translators: %d: route pages */ _n( '%d route', '%d routes', kinds.extra, 'dx-ui' ), kinds.extra ) : '',
+				kinds.crawled ? sprintf( /* translators: %d: pages built from the menu */ _n( '%d from the menu', '%d from the menu', kinds.crawled, 'dx-ui' ), kinds.crawled ) : '',
+			].filter( Boolean ).join( ' · ' ) }
+		</em>
+	);
+}
+
 export default function ImportSummary( { saved, links, elapsed, crawlStopped, crawlRan, chromeAsked, headingRef, onReset, front, onFront, children } ) {
 	const counts = summaryCounts( saved );
 	const report = chromeReport( saved );
@@ -151,8 +172,13 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 	const created = Array.isArray( saved?.pages_created ) ? saved.pages_created : [];
 	const errors = Array.isArray( saved?.crawl_errors ) ? saved.crawl_errors : [];
 	const kept = Array.isArray( saved?.pages_skipped ) ? saved.pages_skipped.filter( ( p ) => p && p.reason && p.reason !== 'home' ) : [];
-	const problems = counts.errors > 0 || Boolean( crawlStopped ) || Boolean( report.menusError ) || Boolean( report.widgetsError ) ||
-		outcome.header.refused || outcome.footer.refused || outcome.header.differs || outcome.footer.differs;
+	// What the import checks found: shown open above the buttons, not in Details.
+	const findings = auditFindings( saved );
+	// …and on the import's other pages, a page each.
+	const others = pageAudits( saved );
+	// The design's Blocks tab, where a page that is mostly HTML blocks gets native ones.
+	const blocksTab = links?.designs && saved?.page?.id ? links.designs + '#/design/' + saved.page.id + '/blocks' : '';
+	const problems = summaryProblems( saved, { crawlStopped, report, outcome } );
 
 	const menusUrl = report.menusUrl || links?.menus || ( report.menus && report.menus.length ? 'nav-menus.php' : '' );
 	const widgetsUrl = report.widgetsUrl || links?.widgets || ( report.widgets && report.widgets.length ? 'widgets.php' : '' );
@@ -195,21 +221,36 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 					</>
 				) }
 			</p>
+			{ /* Which design is the site's brand now (Design_Theme_Json::claim()): this one, or the one that kept it, named, with the way to
+			make this one the site's look after all. */ }
+			{ brandLine( saved?.brand ) && (
+				<p className="dxui-muted">
+					{ brandLine( saved.brand ) }
+					{ brandApplyUrl( saved.brand, saved.page?.id, links?.designs ) && (
+						<>
+							{ ' ' }
+							<a href={ brandApplyUrl( saved.brand, saved.page?.id, links?.designs ) }>{ __( 'Open the design to apply it as the site’s style', 'dx-ui' ) }</a>
+						</>
+					) }
+				</p>
+			) }
 
 			<ul className="dxui-done__counts">
-				<li>
-					<strong>{ counts.pages }</strong>
-					<span>{ _n( 'page created', 'pages created', counts.pages, 'dx-ui' ) }</span>
-					{ ( counts.extra > 0 || counts.crawled > 0 ) && (
-						<em>
-							{ [
-								counts.main ? __( '1 design page', 'dx-ui' ) : '',
-								counts.extra ? sprintf( /* translators: %d: route pages */ _n( '%d route', '%d routes', counts.extra, 'dx-ui' ), counts.extra ) : '',
-								counts.crawled ? sprintf( /* translators: %d: pages built from the menu */ _n( '%d from the menu', '%d from the menu', counts.crawled, 'dx-ui' ), counts.crawled ) : '',
-							].filter( Boolean ).join( ' · ' ) }
-						</em>
-					) }
-				</li>
+				{ /* The pages this import created, and apart from them those an earlier import made and this one updated in place. */ }
+				{ ( counts.pages > 0 || counts.updated === 0 ) && (
+					<li>
+						<strong>{ counts.pages }</strong>
+						<span>{ _n( 'page created', 'pages created', counts.pages, 'dx-ui' ) }</span>
+						{ pageKinds( counts.made ) }
+					</li>
+				) }
+				{ counts.updated > 0 && (
+					<li>
+						<strong>{ counts.updated }</strong>
+						<span>{ _n( 'page updated', 'pages updated', counts.updated, 'dx-ui' ) }</span>
+						{ pageKinds( counts.again ) }
+					</li>
+				) }
 				{ crawlRan && (
 					<li>
 						<strong>{ counts.restyled }</strong>
@@ -249,11 +290,14 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 						<span>{ _n( 'section read in the design', 'sections read in the design', saved.document.sections, 'dx-ui' ) }</span>
 						<em>
 							{ sprintf(
-								/* translators: 1: number of pages, 2: number of navigation items, 3: number of behaviours the page does not carry. */
-								__( '%1$d page(s), %2$d menu items, %3$d behaviour(s) not carried · Designs › the design › Overview', 'dx-ui' ),
-								saved.document.pages,
-								saved.document.nav_items,
-								saved.document.behaviours_left
+								/* translators: 1: "3 pages", 2: "8 menu items", 3: "2 behaviours not carried", each with its number. */
+								__( '%1$s, %2$s, %3$s · Designs › the design › Overview', 'dx-ui' ),
+								/* translators: %d: number of pages. */
+								sprintf( _n( '%d page', '%d pages', saved.document.pages, 'dx-ui' ), saved.document.pages ),
+								/* translators: %d: number of menu items. */
+								sprintf( _n( '%d menu item', '%d menu items', saved.document.nav_items, 'dx-ui' ), saved.document.nav_items ),
+								/* translators: %d: number of behaviours of the design the page does not carry. */
+								sprintf( _n( '%d behaviour not carried', '%d behaviours not carried', saved.document.behaviours_left, 'dx-ui' ), saved.document.behaviours_left )
 							) }
 						</em>
 					</li>
@@ -271,6 +315,55 @@ export default function ImportSummary( { saved, links, elapsed, crawlStopped, cr
 			) }
 
 			<ChromeRows report={ report } outcome={ outcome } menusUrl={ menusUrl } widgetsUrl={ widgetsUrl } />
+
+			{ findings.length > 0 && (
+				<div className="dxui-done__checks" role="note">
+					<p>
+						<strong>
+							{ sprintf(
+								/* translators: %d: number of problems the import checks found. */
+								_n( 'The import checks found %d problem on this page:', 'The import checks found %d problems on this page:', findings.length, 'dx-ui' ),
+								findings.length
+							) }
+						</strong>
+					</p>
+					<ul>
+						{ findings.map( ( finding, i ) => (
+							<li key={ ( finding.check || '' ) + i }>
+								<CheckFinding finding={ finding } link={ homeFindingLink( finding, saved ) } tabLink={ finding.check === 'editability' ? blocksTab : '' } />
+							</li>
+						) ) }
+					</ul>
+				</div>
+			) }
+
+			{ others.length > 0 && (
+				<div className="dxui-done__checks" role="note">
+					<p>
+						<strong>
+							{ sprintf(
+								/* translators: %d: number of pages. */
+								_n( 'The import checks found something to fix on %d other page:', 'The import checks found something to fix on %d other pages:', others.length, 'dx-ui' ),
+								others.length
+							) }
+						</strong>
+					</p>
+					<ul>
+						{ others.map( ( page ) => (
+							<li key={ page.id }>
+								{ page.edit ? <a href={ page.edit }>{ page.title || __( '(no title)', 'dx-ui' ) }</a> : ( page.title || __( '(no title)', 'dx-ui' ) ) }
+								<ul>
+									{ page.findings.map( ( finding, i ) => (
+										<li key={ ( finding.check || '' ) + i }>
+											<CheckFinding finding={ finding } link={ finding.link || '' } tabLink={ finding.tab === 'blocks' ? blocksTab : '' } />
+										</li>
+									) ) }
+								</ul>
+							</li>
+						) ) }
+					</ul>
+				</div>
+			) }
 
 			{ created.length > 0 ? (
 				<p className="dxui-done__next" role="note">

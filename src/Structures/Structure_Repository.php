@@ -18,6 +18,7 @@ use DX_UI\Compiler\Rewrite_Policy;
 use DX_UI\Compiler\Tailwind_Purger;
 use DX_UI\Connectors\Site_Origin;
 use DX_UI\Content\Content_Types;
+use DX_UI\Pages\Section_Library;
 use DX_UI\Patterns\Pattern_Repository;
 use DX_UI\Theme\Blank_Template;
 use DX_UI\Verification\Design_Coverage;
@@ -39,6 +40,15 @@ final class Structure_Repository {
 		'menus'   => true,
 		'widgets' => true,
 	);
+
+	/** How many conversion snapshots of a design's Home are kept (filter dx_ui_snapshots_kept); see prune_conversions(). */
+	public const SNAPSHOTS_KEPT = 5;
+
+	/** The import a conversion snapshot is of (save_head()'s import_id), so writing it again updates it (save_conversion()). */
+	public const IMPORT_META = '_dx_ui_import_id';
+
+	/** The snapshot restore() is writing the Home again from, while it saves; 0 otherwise. */
+	private int $restoring = 0;
 
 	/**
 	 * @param array<string, mixed> $result LLM generation result.
@@ -313,8 +323,10 @@ final class Structure_Repository {
 		 */
 		list( , $pattern_context ) = $this->page_identity( (string) ( $result['slug'] ?? '/' ), $title );
 		$pattern_slots             = array();
+		// The skip link and the box under a fixed header are the page's, not sections: no pattern of them (Section_Library::opening_pieces()).
+		$opening = Section_Library::opening_pieces( $structures );
 
-		foreach ( $structures as $structure ) {
+		foreach ( $structures as $index => $structure ) {
 			$type   = (string) ( $structure['type'] ?? 'section' );
 			$markup = (string) ( $structure['gutenberg_markup'] ?? '' );
 			$valid  = $mapper->validate( $markup );
@@ -327,8 +339,13 @@ final class Structure_Repository {
 				$source_chunks[] = $src;
 			}
 			$markup = $this->scrub_artifacts( $markup );
+			// Counted all the same, so every section after one keeps the identity (and the pattern) an earlier import gave it.
 			$pattern_slots[ $type ] = ( $pattern_slots[ $type ] ?? 0 ) + 1;
 			$pattern_key            = Pattern_Repository::key( $pattern_context, $type, $pattern_slots[ $type ] );
+			if ( isset( $opening[ $index ] ) ) {
+				$body_parts[] = $markup;
+				continue;
+			}
 
 			if ( 'header' === $type ) {
 				$header_markup = $markup;
@@ -503,13 +520,19 @@ final class Structure_Repository {
 			return $page_id;
 		}
 		$created['page_id']        = $page_id;
+		// The pages this import updated in place, not made: the result screen counts them apart from the pages it created.
+		$created['updated_page_ids'] = $this->page_was_there ? array( (int) $page_id ) : array();
 		/*
-		 * This design becomes the site's brand: its tokens go into the theme
-		 * layer of theme.json, where they are presets every core block can use
-		 * and a person can change once in Site Editor > Styles. save_page() has
-		 * just resolved and stored them for this page. See Design_Theme_Json.
+		 * The site's brand: this design's tokens go into the theme layer of
+		 * theme.json, where they are presets every core block can use and a
+		 * person can change once in Site Editor > Styles — when the site has
+		 * no brand, when this design is it already, or when this import
+		 * installs the site's header and footer from it. A page added with the
+		 * site's header kept leaves another design's brand as it is
+		 * (Design_Theme_Json::claim()). save_page() has just resolved and
+		 * stored the tokens for this page.
 		 */
-		\DX_UI\Theme\Design_Theme_Json::adopt( (int) $page_id, $this->source_archive );
+		$created['brand'] = \DX_UI\Theme\Design_Theme_Json::claim( (int) $page_id, $this->source_archive, $install_chrome );
 		update_post_meta( (int) $page_id, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $part_key );
 		update_post_meta(
 			(int) $page_id,
@@ -544,6 +567,8 @@ final class Structure_Repository {
 		);
 
 		return array(
+			// This import, among all of the design's: the conversion step names its snapshot by it (save_conversion()).
+			'import_id'      => wp_generate_uuid4(),
 			'created'        => $created,
 			'link_pages'     => $link_pages,
 			'path_map'       => $path_map,
@@ -628,6 +653,9 @@ final class Structure_Repository {
 		$this->seo_title = $home_seo;
 		if ( ! is_wp_error( $extra_id ) ) {
 			$run['created']['extra_page_ids'][] = $extra_id;
+			if ( $this->page_was_there ) {
+				$run['created']['updated_page_ids'][] = (int) $extra_id;
+			}
 			update_post_meta( (int) $extra_id, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $part_key );
 			update_post_meta(
 				(int) $extra_id,
@@ -886,10 +914,13 @@ final class Structure_Repository {
 				if ( (int) $tail['at'] < count( $audited ) ) {
 					$audit_id = (int) ( $audited[ (int) $tail['at'] ]['id'] ?? 0 );
 					if ( $audit_id > 0 ) {
-						$audit = ( new Import_Audit() )->page( $audit_id );
+						$audit = $this->checked_with_parts( $run, static fn() => ( new Import_Audit() )->page( $audit_id ) );
 						update_post_meta( $audit_id, Import_Audit::META, $audit );
 						if ( $audit_id === $page_id ) {
 							$run['created']['audit'] = $audit;
+						} elseif ( (array) ( $audit['findings'] ?? array() ) !== array() ) {
+							// The other pages the checks found something on, so the end of the import can say which (the Home's is `audit`).
+							$run['created']['checked_pages'][] = $audit_id;
 						}
 					}
 					$tail['at'] = (int) $tail['at'] + 1;
@@ -905,7 +936,7 @@ final class Structure_Repository {
 			case 'conversion':
 				$created                   = (array) $run['created'];
 				$result['scope']           = (string) $run['scope'];
-				$conversion                = $this->save_conversion( $title, $result, $created );
+				$conversion                = $this->save_conversion( $title, $result, $created, (string) ( $run['import_id'] ?? '' ) );
 				$created['conversion_id'] = $conversion;
 				if ( ! empty( $created['crawl_job'] ) ) {
 					$chrome_mode = (array) $run['chrome_mode'];
@@ -1171,6 +1202,29 @@ final class Structure_Repository {
 	}
 
 	/**
+	 * A check of this import's pages, run with the header and footer it saved read in place of the site's (Page_Chrome::with_parts())
+	 * when it installs them: they reach Menus and Widgets only in the chrome step, after the audit and the coverage report. Kept, the
+	 * pages are drawn with what the site has, and that is what is read.
+	 *
+	 * @param array<string, mixed> $run
+	 * @return mixed What $check returns.
+	 */
+	private function checked_with_parts( array $run, callable $check ) {
+		if ( empty( $run['install_chrome'] ) ) {
+			return $check();
+		}
+		$created = (array) ( $run['created'] ?? array() );
+
+		return \DX_UI\Chrome\Page_Chrome::with_parts(
+			array(
+				'header' => (int) ( $created['header_id'] ?? 0 ),
+				'footer' => (int) ( $created['footer_id'] ?? 0 ),
+			),
+			$check
+		);
+	}
+
+	/**
 	 * The coverage report, then the header and footer: installed from the parts as they are now, or kept; the fonts a design that
 	 * becomes the site's template brings, and the menus of an area that kept its part.
 	 *
@@ -1205,7 +1259,7 @@ final class Structure_Repository {
 		 * which reads its template parts and the other routes too — the design
 		 * side is the whole design, so the page side has to be as well.
 		 */
-		$coverage            = ( new Design_Coverage() )->measure( $result, $page_id );
+		$coverage            = $this->checked_with_parts( $run, static fn() => ( new Design_Coverage() )->measure( $result, $page_id ) );
 		$created['coverage'] = $coverage;
 		update_post_meta( $page_id, Design_Coverage::META, $coverage );
 
@@ -1215,8 +1269,11 @@ final class Structure_Repository {
 		 * and hoisted like every other post of this design, so the menus'
 		 * template and the widgets carry exactly the markup and utility
 		 * classes the parts would have rendered. Last, after the audit and the
-		 * coverage report: both read the parts a page references, and measure
-		 * the same markup the blocks now render.
+		 * coverage report: both read the header and footer the page is drawn
+		 * with (Page_Chrome::as_read()), and until this step that is this
+		 * import's parts (checked_with_parts()) — on a re-import Menus and
+		 * Widgets still hold the previous import's — so they measure the same
+		 * markup the blocks render once installed.
 		 *
 		 * Only when the choice is to install them. Kept, nothing of the
 		 * site's is touched — no menu, location, widget or logo — and the
@@ -1566,11 +1623,14 @@ final class Structure_Repository {
 	 * replaced is brought back from the trash and updated in place when it
 	 * is there). In each page only the footer block is replaced by the part
 	 * reference; a crawled page that was the importer's as it stood stays so
-	 * (re-stamped), one a person edited stays theirs.
+	 * (re-stamped), one a person edited stays theirs. A page that keeps its
+	 * body only holds nothing to replace: it is drawn with its design's part
+	 * by the part's key (Page_Chrome::footer_markup()), so the part is all it
+	 * needs, and its content is not touched.
 	 *
 	 * @param array<string, mixed> $record  The stored footer (Footer_Template::get()).
 	 * @param array<int, int>      $holders Its pages (Footer_Widgets::holders()).
-	 * @return array<string, mixed>|\WP_Error title, page_id, source, part_id, pages (the ids written).
+	 * @return array<string, mixed>|\WP_Error title, page_id, source, part_id, pages (the ids that show the part now).
 	 */
 	private static function hand_back_footer( array $record, array $holders ): array|\WP_Error {
 		$markup = \DX_UI\Chrome\Footer_Template::assemble();
@@ -1583,7 +1643,10 @@ final class Structure_Repository {
 		$key    = (string) ( $record['part_key'] ?? '' );
 		if ( $key === '' ) {
 			// A footer installed before the record kept its part's key: the
-			// key its design's import computes (save()).
+			// key its page keeps, or the one its design's import computes (save()).
+			$key = \DX_UI\Chrome\Page_Chrome::part_key_for( $page );
+		}
+		if ( $key === '' ) {
 			$key = self::part_key( $source, (string) get_post_field( 'post_name', $page ), $title );
 		}
 		$meta  = $source === '' ? array() : array(
@@ -1606,6 +1669,14 @@ final class Structure_Repository {
 			}
 			$swapped = (string) preg_replace( '/<!--\s*wp:' . preg_quote( \DX_UI\Chrome\Site_Footer_Block::NAME, '/' ) . '(?:\s+\{.*?\})?\s*\/-->/', $reference, (string) $post->post_content );
 			if ( $swapped === (string) $post->post_content ) {
+				// A page that keeps its body only: drawn with the part from now on, found by the key it reads (its own, or its Home's).
+				if ( ! \DX_UI\Chrome\Page_Chrome::draws_site_footer( (int) $post->ID ) ) {
+					continue;
+				}
+				if ( \DX_UI\Chrome\Page_Chrome::part_key_for( (int) $post->ID ) !== sanitize_title( $key ) ) {
+					update_post_meta( (int) $post->ID, \DX_UI\Chrome\Page_Chrome::PART_KEY_META, $key );
+				}
+				$written[] = (int) $post->ID;
 				continue;
 			}
 			$stamped = '' !== (string) get_post_meta( $post->ID, Site_From_Menu::IMPORTED_AT, true ) && ! Site_From_Menu::edited_since_import( $post );
@@ -1842,6 +1913,9 @@ final class Structure_Repository {
 
 	/** The design's whole source, for a route page's stylesheet: its header and footer are on every page (Page_Css_Trim). */
 	private string $chrome_source = '';
+
+	/** Whether the page save_page() wrote last was there already, from an earlier import (updated in place, not created). */
+	private bool $page_was_there = false;
 
 	private function inject_navigation( string $markup, int $nav_id ): string {
 		if ( ! $this->inject_nav ) {
@@ -2257,8 +2331,13 @@ final class Structure_Repository {
 		\DX_UI\Media\Font_Host::after_import( $page_id );
 
 		$auditor = new Import_Audit();
+		$checked = array();
 		foreach ( $crawled as $audit_id ) {
-			update_post_meta( $audit_id, Import_Audit::META, $auditor->page( $audit_id ) );
+			$audit = $auditor->page( $audit_id );
+			update_post_meta( $audit_id, Import_Audit::META, $audit );
+			if ( $audit['findings'] !== array() ) {
+				$checked[] = (int) $audit_id;
+			}
 		}
 
 		// Nothing needs the parts the blocks replaced any more (install_chrome()).
@@ -2274,6 +2353,8 @@ final class Structure_Repository {
 			'restyle_engine' => (string) ( $created['restyle_engine'] ?? '' ),
 			'navigation_ids' => $created['navigation_ids'],
 			'tokens'         => $tokens,
+			// The pages built from the old site the checks found something on, so the end of the import can say which.
+			'checked_pages'  => $checked,
 		);
 		if ( $chrome_out !== array() ) {
 			// The wizard's done screen reads it as it reads the save's.
@@ -2318,7 +2399,17 @@ final class Structure_Repository {
 			$result['scope'] = 'site';
 		}
 
-		return $this->save( $result );
+		/*
+		 * The restore is saved as an import, and so keeps a snapshot of its own, marked with the one it came from: the newest
+		 * snapshot is then always what the Home was last written from, which is what Document_Store::rebuild() and the
+		 * design's "imported" date read.
+		 */
+		$this->restoring = $conversion_id;
+		try {
+			return $this->save( $result );
+		} finally {
+			$this->restoring = 0;
+		}
 	}
 
 	/**
@@ -2629,8 +2720,9 @@ final class Structure_Repository {
 
 	private function save_page( string $title, string $content, string $css, string $js, array $design = array(), string $compiled_css = '', string $wrapper_class = '', string $raw_css = '', string $preferred_slug = '', string $source_html = '', string $wrapper_style = '', string $tailwind_config = '' ): int|\WP_Error {
 		$content = \DX_UI\Chrome\Page_Chrome::strip_blocks( $content );
-		list( $slug, $key ) = $this->page_identity( $preferred_slug, $title );
-		$existing           = $this->existing_page( $slug, $key );
+		list( $slug, $key )   = $this->page_identity( $preferred_slug, $title );
+		$existing             = $this->existing_page( $slug, $key );
+		$this->page_was_there = $existing instanceof \WP_Post;
 
 		$data = array(
 			'post_type'    => 'page',
@@ -2795,10 +2887,15 @@ final class Structure_Repository {
 	}
 
 	/**
+	 * The import's snapshot: a record of its own for each import (History), the oldest past snapshots_kept() pruned. Named by the
+	 * import ($import_id), so the conversion step can run twice — a round runs again when PHP stopped before its state reached the
+	 * next request — and the import still keeps one record, updated in place, with no snapshot of an earlier import pruned for it.
+	 *
 	 * @param array<string, mixed> $result
 	 * @param array<string, mixed> $created
+	 * @param string               $import_id The import (save_head()); '' for none.
 	 */
-	private function save_conversion( string $title, array $result, array $created ): int {
+	private function save_conversion( string $title, array $result, array $created, string $import_id = '' ): int {
 		// Compressed: a whole site's record is tens of MB of JSON (Conversion_Snapshot says what that cost).
 		$payload = Conversion_Snapshot::encode(
 			array(
@@ -2807,16 +2904,17 @@ final class Structure_Repository {
 			)
 		);
 
-		$page_id  = (int) ( $created['page_id'] ?? 0 );
-		$existing = get_posts(
-			array(
-				'post_type'      => Content_Types::CONVERSION,
-				'posts_per_page' => 1,
-				'post_status'    => 'any',
-				'meta_key'       => '_dx_ui_page_id',
-				'meta_value'     => (string) $page_id,
-			)
+		$page_id = (int) ( $created['page_id'] ?? 0 );
+		$meta    = array(
+			'_dx_ui_generated' => '1',
+			'_dx_ui_page_id'   => $page_id,
 		);
+		if ( $this->restoring > 0 ) {
+			$meta['_dx_ui_restored_from'] = $this->restoring;
+		}
+		if ( $import_id !== '' ) {
+			$meta[ self::IMPORT_META ] = $import_id;
+		}
 
 		$data = array(
 			'post_type'    => Content_Types::CONVERSION,
@@ -2835,20 +2933,97 @@ final class Structure_Repository {
 			 * page itself was never affected: that insert was already slashed.
 			 */
 			'post_content' => wp_slash( $payload ),
-			'meta_input'   => array(
-				'_dx_ui_generated' => '1',
-				'_dx_ui_page_id'   => $page_id,
-			),
+			'meta_input'   => $meta,
 		);
 
-		if ( isset( $existing[0] ) && $existing[0] instanceof \WP_Post ) {
-			$data['ID'] = $existing[0]->ID;
+		/*
+		 * A record of its own for every import, so the design's History lists
+		 * the imports before this one to go back to. It used to update the
+		 * page's one record in place: History showed a single row, the import
+		 * just made, and "Restore" could only write the Home again as it was.
+		 *
+		 * This import's own record, when a run of this step before wrote it, is written again in place.
+		 */
+		$written = $import_id !== '' ? self::conversion_of_import( $page_id, $import_id ) : 0;
+		if ( $written > 0 ) {
+			$data['ID'] = $written;
 			$id         = wp_update_post( $data, true );
 		} else {
 			$id = wp_insert_post( $data, true );
 		}
+		if ( is_wp_error( $id ) ) {
+			return 0;
+		}
+		$this->prune_conversions( $page_id, (int) $id );
 
-		return is_wp_error( $id ) ? 0 : (int) $id;
+		return (int) $id;
+	}
+
+	/** The snapshot an import of a design's Home already wrote, 0 for none. */
+	private static function conversion_of_import( int $page_id, string $import_id ): int {
+		$ids = get_posts(
+			array(
+				'post_type'        => Content_Types::CONVERSION,
+				'post_status'      => 'any',
+				'posts_per_page'   => 1,
+				'fields'           => 'ids',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => '_dx_ui_page_id',
+						'value' => (string) $page_id,
+					),
+					array(
+						'key'   => self::IMPORT_META,
+						'value' => $import_id,
+					),
+				),
+			)
+		);
+
+		return (int) ( $ids[0] ?? 0 );
+	}
+
+	/** How many conversion snapshots of a design's Home are kept, at least 1. */
+	public static function snapshots_kept( int $page_id ): int {
+		/*
+		 * How many snapshots of a design's Home are kept: the newest, the import just made, and the ones before it that the
+		 * design's History offers to restore. At least 1. A host short of database space can keep fewer.
+		 *
+		 * @param int $kept    5 by default.
+		 * @param int $page_id The design's Home.
+		 */
+		return max( 1, (int) apply_filters( 'dx_ui_snapshots_kept', self::SNAPSHOTS_KEPT, $page_id ) );
+	}
+
+	/**
+	 * Keep the newest snapshots of a page and delete the rest, the one just written included in the count.
+	 *
+	 * A whole site's snapshot is megabytes even compressed (Conversion_Snapshot), which is why the type keeps no revisions:
+	 * every import keeping one for good would grow the database without end.
+	 */
+	private function prune_conversions( int $page_id, int $kept_id ): void {
+		$keep = self::snapshots_kept( $page_id );
+		$ids  = get_posts(
+			array(
+				'post_type'        => Content_Types::CONVERSION,
+				'post_status'      => 'any',
+				'posts_per_page'   => -1,
+				'fields'           => 'ids',
+				'orderby'          => 'ID',
+				'order'            => 'DESC',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'meta_key'         => '_dx_ui_page_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'meta_value'       => (string) $page_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+			)
+		);
+		foreach ( array_slice( array_map( 'intval', $ids ), $keep ) as $old ) {
+			if ( $old !== $kept_id ) {
+				wp_delete_post( $old, true );
+			}
+		}
 	}
 
 	/**

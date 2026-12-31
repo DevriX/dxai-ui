@@ -543,7 +543,7 @@ final class Content_Extractor {
 	private function image_from( \DOMElement $img ): string {
 		$attr = static fn( string $n ) => trim( (string) $img->getAttribute( $n ) );
 		$src  = $attr( 'nitro-lazy-src' ) ?: $attr( 'data-src' ) ?: $attr( 'data-lazy-src' ) ?: $attr( 'src' );
-		if ( str_starts_with( $src, 'data:' ) ) {
+		if ( 0 === stripos( $src, 'data:' ) ) {
 			$src = '';
 		}
 		$set  = $attr( 'nitro-lazy-srcset' ) ?: $attr( 'data-srcset' ) ?: $attr( 'data-lazy-srcset' ) ?: $attr( 'srcset' );
@@ -712,7 +712,7 @@ final class Content_Extractor {
 
 	private function href( string $href ): string {
 		$href = trim( $href );
-		if ( $href === '' || str_starts_with( $href, 'javascript:' ) ) {
+		if ( $href === '' ) {
 			return '';
 		}
 		if ( preg_match( '/^(tel|mailto|sms):/i', $href ) || str_starts_with( $href, '#' ) ) {
@@ -723,6 +723,24 @@ final class Content_Extractor {
 		}
 
 		return $this->absolute( $href );
+	}
+
+	/**
+	 * Whether a URL's scheme is one WordPress lets a post's links have
+	 * (wp_allowed_protocols()), or it has none (a relative URL). Read as a
+	 * browser reads it: tabs and line breaks left out, leading spaces and
+	 * control characters skipped, case ignored. The old site's content is
+	 * written into pages without kses, and only a lower-case `javascript:`
+	 * and `data:` were refused: `JavaScript:`, `vbscript:` and
+	 * `DATA:text/html,…` links were kept.
+	 */
+	private static function safe_scheme( string $url ): bool {
+		$read = ltrim( (string) preg_replace( '/[\t\n\r]+/', '', $url ), "\x00..\x20" );
+		if ( 1 !== preg_match( '/^([a-z][a-z0-9+.\-]*):/i', $read, $m ) ) {
+			return true;
+		}
+
+		return in_array( strtolower( $m[1] ), wp_allowed_protocols(), true );
 	}
 
 	/** Cloudflare's obfuscated e-mail addresses. */
@@ -741,7 +759,7 @@ final class Content_Extractor {
 
 	private function absolute( string $url ): string {
 		$url = html_entity_decode( trim( $url ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		if ( $url === '' || str_starts_with( $url, 'data:' ) ) {
+		if ( $url === '' || ! self::safe_scheme( $url ) ) {
 			return '';
 		}
 		if ( str_starts_with( $url, '//' ) ) {

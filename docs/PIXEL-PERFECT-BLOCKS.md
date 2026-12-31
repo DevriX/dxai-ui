@@ -710,7 +710,7 @@ result goes into the response and onto the page as `_dx_ui_audit`, and
 `bin/verify-audit.php` runs the same class over every generated page, so the CLI
 and the panel cannot disagree about whether a conversion is sound.
 
-Eight rules, each standing for something that shipped silently at least once:
+Nine rules, each standing for something that shipped silently at least once:
 
 | check | catches |
 |---|---|
@@ -719,6 +719,7 @@ Eight rules, each standing for something that shipped silently at least once:
 | `blocks-parse` | markup stranded outside any block |
 | `template-parts` | a referenced part that does not exist |
 | `image-sources` | `src=""` from an asset import that never bound |
+| `remote-media` | a picture, video or sound still loaded from another site: its download failed, or the read had asked other sites for 120 files already (`verify-remote-media.php`) |
 | `no-leaked-source` | component source rendered as page copy |
 | `stylesheet` / `stylesheet-at-rules` | no stylesheet, or `@utility` / `@layer` left for a browser to ignore |
 | `fonts-once` | one family requested twice, so weights get synthesised |

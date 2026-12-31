@@ -43,13 +43,13 @@ final class Dynamic_Rewriter {
 		$class  = $this->extract_class( $markup );
 
 		if ( 'blog' === $type && ! str_contains( $markup, '<!-- wp:query' ) && $this->policy->is_dynamic( $structure, 'blog' ) ) {
-			// Prefer hydrating designed card chrome into a Query Loop over
-			// discarding it — Blog_Hydrator runs on fidelity HTML too.
+			// Prefer a Query Loop drawn like the designed cards over discarding
+			// them — Blog_Hydrator runs on fidelity HTML too. The structure is a
+			// blog already, so its first list of cards is the one.
 			if ( ! $this->is_designed( $markup ) ) {
 				$structure['gutenberg_markup'] = $this->query_loop( $class );
 			} else {
-				$hydrated = ( new Blog_Hydrator() )->hydrate( $markup, (string) ( $structure['title'] ?? 'Blog' ) );
-				$structure['gutenberg_markup'] = $hydrated['markup'];
+				$structure['gutenberg_markup'] = ( new Blog_Hydrator() )->hydrate( $markup, true );
 			}
 		}
 

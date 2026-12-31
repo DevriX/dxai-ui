@@ -73,8 +73,9 @@ use DX_UI\Theme\Design_Theme_Json;
  *    unless the importer asked to publish it: a package is someone's HTML,
  *    CSS and JavaScript, looked at before it is public. A page it updates
  *    keeps the status it has here;
- * 6. the brand: this design becomes the site's (Design_Theme_Json::adopt())
- *    only when the site has none;
+ * 6. the brand: this design becomes the site's when the site has none, when
+ *    it is the site's already, or when the import installs the site's header
+ *    and footer from it (Design_Theme_Json::claim());
  * 7. what is derived: the import audit is measured again; Style_Rules' caches
  *    are keyed on the content, so a written post has none stale; the
  *    must-use runtime learns the site has a converted page (Runtime::ensure()).
@@ -560,7 +561,7 @@ final class Page_Import {
 
 		$written = $this->write_page( $page_id, $page, $content, $manifest, $dir, $created, $publish );
 		$created = $created || $written['created'];
-		$brand   = $this->brand( $page_id, $archive );
+		$brand   = Design_Theme_Json::claim( $page_id, $archive, self::CHROME_INSTALL === $choice['mode'] );
 		if ( $this->unmatched !== array() ) {
 			ksort( $this->unmatched, SORT_STRING );
 			$this->warnings[] = sprintf(
@@ -2383,43 +2384,5 @@ final class Page_Import {
 		);
 
 		return isset( $found[0] ) ? (int) $found[0] : 0;
-	}
-
-	/**
-	 * The site's brand: this design only when the site has none (no brand
-	 * recorded, or its page is gone).
-	 *
-	 * @return array{action:string, page_id:int}
-	 */
-	private function brand( int $page_id, string $source ): array {
-		$design = get_option( Design_Theme_Json::OPTION );
-		$holder = is_array( $design ) ? (int) ( $design['page_id'] ?? 0 ) : 0;
-		if ( $holder === $page_id ) {
-			// This page is the brand already: its tokens may have changed.
-			Design_Theme_Json::adopt( $page_id, $source );
-			Design_Theme_Json::flush();
-
-			return array(
-				'action'  => 'updated',
-				'page_id' => $page_id,
-			);
-		}
-		if ( $holder > 0 && get_post_status( $holder ) === 'publish' ) {
-			return array(
-				'action'  => 'unchanged',
-				'page_id' => $holder,
-			);
-		}
-		Design_Theme_Json::adopt( $page_id, $source );
-		Design_Theme_Json::flush();
-		$now = get_option( Design_Theme_Json::OPTION );
-
-		return array(
-			// Not adopted: the site has no brand and keeps none — on a classic
-			// theme the palette is the theme's (Design_Theme_Json::adopt()); the
-			// page renders from its own stylesheet's colours either way.
-			'action'  => is_array( $now ) && (int) ( $now['page_id'] ?? 0 ) === $page_id ? 'adopted' : 'theme',
-			'page_id' => is_array( $now ) ? (int) ( $now['page_id'] ?? 0 ) : 0,
-		);
 	}
 }

@@ -19,7 +19,8 @@ use DX_UI\Structures\Design_Attach;
  * GET  /copy                  the designs, and the pages of one (`design`) with what their prompts would say.
  * GET  /copy/<page>           one page: its fields, the prompt, and whether words can be put back.
  * POST /copy/<page>           `save` the topic and the reference address, `generate` words with the engine chosen in
- *                             Settings (nothing is saved), `apply` some of them, `revert` the page's words, `critique` it: free checks, and
+ *                             Settings (nothing is saved; with `part`, one part of the page: the answer says how many
+ *                             `parts` it has, and the screen asks for them one request at a time), `apply` some of them, `revert` the page's words, `critique` it: free checks, and
  *                             with `ai` notes from the engine (one request, what it costs said before: ask without `ai` to read it).
  */
 final class Copy_Controller {
@@ -68,6 +69,10 @@ final class Copy_Controller {
 						'ai'     => array(
 							'type'    => 'boolean',
 							'default' => false,
+						),
+						'part'   => array(
+							'type'    => 'integer',
+							'minimum' => 0,
 						),
 					),
 				),
@@ -161,7 +166,8 @@ final class Copy_Controller {
 			return new \WP_REST_Response( $out );
 		}
 		if ( $action === 'generate' ) {
-			$out = Copy_Writer::propose( $id, $override, $facts );
+			$part = $request->get_param( 'part' );
+			$out  = Copy_Writer::propose( $id, $override, $facts, $part === null ? null : (int) $part );
 			if ( is_wp_error( $out ) ) {
 				return $out;
 			}

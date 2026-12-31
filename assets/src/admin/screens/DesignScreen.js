@@ -1,4 +1,4 @@
-import { useEffect, useState } from '@wordpress/element';
+import { Fragment, useEffect, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import { Button, Notice, Spinner } from '@wordpress/components';
@@ -11,10 +11,11 @@ import ThemeColors from '../components/ThemeColors';
 import NativeBlocks from '../components/NativeBlocks';
 import CopyPrompt from '../components/CopyPrompt';
 import Speed from '../components/Speed';
+import CheckFinding from '../components/CheckFinding';
 import TransferImport from '../components/TransferImport';
 import { loadTransferInfo } from '../components/TransferExport';
 import { confirmRestore } from '../components/Collections';
-import { TABS, dateOf, designHash, link } from '../router';
+import { TABS, dateOf, designHash, link, setTitle } from '../router';
 
 /*
  * One design's page: its name and facts, what to do with it, where it is (the six chips), and its work in tabs —
@@ -40,16 +41,17 @@ const KINDS = {
 	own: __( 'Of the design', 'dx-ui' ),
 };
 
+// Links to the design's parts, each its own address: a navigation, the open one marked current (not ARIA tabs, which would
+// promise arrow keys and a panel each).
 function Tabs( { id, tab, counts } ) {
 	return (
 		<nav className="dxui-tabs" aria-label={ __( 'The design', 'dx-ui' ) }>
-			<ul role="tablist">
+			<ul>
 				{ TABS.map( ( name ) => (
-					<li key={ name } role="presentation">
+					<li key={ name }>
 						<a
-							role="tab"
 							href={ designHash( id, name ) }
-							aria-selected={ tab === name ? 'true' : 'false' }
+							aria-current={ tab === name ? 'page' : undefined }
 							className={ 'dxui-tabs__tab' + ( tab === name ? ' is-current' : '' ) }
 						>
 							{ TAB_LABELS[ name ] }
@@ -86,18 +88,52 @@ function WhatsNext( { id, items } ) {
 
 const PAGES_SHOWN = 10;
 
-function PagesList( { items } ) {
+/** What the import checks found on a page (Design_Status::checks()), in its row: not checked, nothing, or how many to fix. */
+function ChecksCell( { checks, open, onToggle } ) {
+	if ( ! checks ) {
+		return <span className="dxui-muted">{ __( 'Not checked', 'dx-ui' ) }</span>;
+	}
+	const changed = checks.changed ? <span className="dxui-muted"> { __( '(changed since)', 'dx-ui' ) }</span> : null;
+	if ( ! checks.found ) {
+		return <>{ __( 'Nothing found', 'dx-ui' ) }{ changed }</>;
+	}
+	return (
+		<>
+			<Button variant="link" isDestructive aria-expanded={ open } onClick={ onToggle }>
+				{ /* translators: %d: number of problems. */ sprintf( _n( '%d to fix', '%d to fix', checks.found, 'dx-ui' ), checks.found ) }
+			</Button>
+			{ changed }
+		</>
+	);
+}
+
+function PagesList( { id, items, onChecked } ) {
 	const [ all, setAll ] = useState( false );
+	const [ open, setOpen ] = useState( {} );
+	const [ busy, setBusy ] = useState( false );
+	const [ failed, setFailed ] = useState( '' );
 	if ( ! items || ! items.length ) {
 		return null;
 	}
-	const shown = all || items.length <= PAGES_SHOWN + 2 ? items : items.slice( 0, PAGES_SHOWN );
+	// A page with something to fix is shown even when the list is cut short.
+	const shown = all || items.length <= PAGES_SHOWN + 2 ? items : items.filter( ( p, i ) => i < PAGES_SHOWN || ( p.checks && p.checks.found > 0 ) );
+	const checked = items.some( ( p ) => p.checks );
+	const toggle = ( pageId ) => setOpen( ( o ) => ( { ...o, [ pageId ]: ! o[ pageId ] } ) );
+	// The import checks, once more, on every page they checked: what they find now replaces what they found.
+	function checkAgain() {
+		setBusy( true );
+		setFailed( '' );
+		apiFetch( { path: '/dx-ui/v1/design/' + id + '/checks', method: 'POST' } )
+			.then( onChecked )
+			.catch( ( e ) => setFailed( e.message || __( 'The pages could not be checked again.', 'dx-ui' ) ) )
+			.finally( () => setBusy( false ) );
+	}
 	return (
 		<section className="dxui-section dxui-pages">
 			<div className="dxui-section-head">
 				<div>
 					<h3>{ __( 'Pages of this design', 'dx-ui' ) }</h3>
-					<p className="dxui-muted">{ __( 'The Home and every page made for it, whichever way it was made.', 'dx-ui' ) }</p>
+					<p className="dxui-muted">{ __( 'The Home and every page made for it, whichever way it was made. The import checks look at the pages an import writes.', 'dx-ui' ) }</p>
 				</div>
 				<span className="dxui-pill">{ items.length }</span>
 			</div>
@@ -107,21 +143,38 @@ function PagesList( { items } ) {
 						<th scope="col">{ __( 'Page', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__kind">{ __( 'Made', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__status">{ __( 'Status', 'dx-ui' ) }</th>
+						<th scope="col" className="dxui-pages__checks">{ __( 'Checks', 'dx-ui' ) }</th>
 						<th scope="col" className="dxui-pages__actions">{ __( 'Actions', 'dx-ui' ) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					{ shown.map( ( p ) => (
-						<tr key={ p.id }>
-							<td><strong>{ p.title || __( '(no title)', 'dx-ui' ) }</strong></td>
-							<td className="dxui-pages__kind">{ KINDS[ p.kind ] || p.kind }</td>
-							<td className="dxui-pages__status">{ p.status }</td>
-							<td className="dxui-pages__actions">
-								{ p.url && <a href={ p.url } target="_blank" rel="noreferrer">{ __( 'View', 'dx-ui' ) }</a> }
-								{ p.url && p.edit && ' · ' }
-								{ p.edit && <a href={ p.edit }>{ __( 'Edit', 'dx-ui' ) }</a> }
-							</td>
-						</tr>
+						<Fragment key={ p.id }>
+							<tr>
+								<td><strong>{ p.title || __( '(no title)', 'dx-ui' ) }</strong></td>
+								<td className="dxui-pages__kind">{ KINDS[ p.kind ] || p.kind }</td>
+								<td className="dxui-pages__status">{ p.status }</td>
+								<td className="dxui-pages__checks"><ChecksCell checks={ p.checks } open={ Boolean( open[ p.id ] ) } onToggle={ () => toggle( p.id ) } /></td>
+								<td className="dxui-pages__actions">
+									{ p.url && <a href={ p.url } target="_blank" rel="noreferrer">{ __( 'View', 'dx-ui' ) }</a> }
+									{ p.url && p.edit && ' · ' }
+									{ p.edit && <a href={ p.edit }>{ __( 'Edit', 'dx-ui' ) }</a> }
+								</td>
+							</tr>
+							{ open[ p.id ] && p.checks && p.checks.found > 0 && Array.isArray( p.checks.findings ) && p.checks.findings.length > 0 && (
+								<tr className="dxui-pages__findings">
+									<td colSpan={ 5 }>
+										<ul>
+											{ p.checks.findings.map( ( f, i ) => (
+												<li key={ ( f.check || '' ) + i }>
+													<CheckFinding finding={ f } link={ f.link || '' } tabLink={ f.tab ? designHash( id, f.tab ) : '' } />
+												</li>
+											) ) }
+										</ul>
+									</td>
+								</tr>
+							) }
+						</Fragment>
 					) ) }
 				</tbody>
 			</table>
@@ -132,6 +185,15 @@ function PagesList( { items } ) {
 					</Button>
 				</p>
 			) }
+			{ checked && (
+				<div className="dxui-actions">
+					<Button variant="secondary" onClick={ checkAgain } isBusy={ busy } disabled={ busy }>
+						{ __( 'Check again', 'dx-ui' ) }
+					</Button>
+					<span className="dxui-muted">{ __( 'Checks the pages again as they are now, for example after a fix.', 'dx-ui' ) }</span>
+				</div>
+			) }
+			{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 		</section>
 	);
 }
@@ -231,7 +293,16 @@ function HistoryTab( { status, onRestored } ) {
 			<div className="dxui-section-head">
 				<div>
 					<h3>{ __( 'Imports of this design', 'dx-ui' ) }</h3>
-					<p className="dxui-muted">{ __( 'Every import keeps a snapshot of what it compiled and what it made. Restoring one writes the Home again from it; the page’s own revisions keep every edit since.', 'dx-ui' ) }</p>
+					<p className="dxui-muted">{ sprintf(
+						/* translators: %d: how many snapshots are kept. */
+						_n(
+							'Every import keeps a snapshot of what it compiled and what it made; the latest is kept. Restoring one writes the Home again from it and keeps that as the latest snapshot; the page’s own revisions keep every edit since.',
+							'Every import keeps a snapshot of what it compiled and what it made; the latest %d are kept. Restoring one writes the Home again from it and keeps that as the latest snapshot; the page’s own revisions keep every edit since.',
+							status.snapshots_kept || 5,
+							'dx-ui'
+						),
+						status.snapshots_kept || 5
+					) }</p>
 				</div>
 				{ link( 'convert' ) && <a className="components-button is-secondary" href={ link( 'convert' ) }>{ __( 'Import again', 'dx-ui' ) }</a> }
 			</div>
@@ -248,10 +319,22 @@ function HistoryTab( { status, onRestored } ) {
 						</tr>
 					</thead>
 					<tbody>
-						{ rows.map( ( c ) => (
+						{ rows.map( ( c, i ) => (
 							<tr key={ c.id }>
 								<td className="dxui-history__date">{ dateOf( c.date, true ) }</td>
-								<td>{ c.title } <span className="dxui-muted">· ID { c.id }</span></td>
+								<td>
+									{ c.title } <span className="dxui-muted">· ID { c.id }</span>
+									{ i === 0 && <> <span className="dxui-pill">{ __( 'Latest', 'dx-ui' ) }</span></> }
+									{ c.restored_from > 0 && (
+										<div className="dxui-muted">
+											{ c.restored_date
+												/* translators: %s: the date of the snapshot it was restored from. */
+												? sprintf( __( 'Restored from the snapshot of %s', 'dx-ui' ), dateOf( c.restored_date, true ) )
+												/* translators: %d: the id of a snapshot that is no longer kept. */
+												: sprintf( __( 'Restored from snapshot ID %d', 'dx-ui' ), c.restored_from ) }
+										</div>
+									) }
+								</td>
 								<td className="dxui-history__actions">
 									<Button variant="secondary" size="small" onClick={ () => restore( c ) } disabled={ busy }>{ __( 'Restore', 'dx-ui' ) }</Button>
 								</td>
@@ -276,6 +359,16 @@ export default function DesignScreen( { id, tab } ) {
 			.catch( ( e ) => setError( e.message || __( 'The design could not be read.', 'dx-ui' ) ) );
 	}, [ id, stamp ] );
 
+	// The browser's title names the tab and the design (Look ‹ <design> ‹ Designs ‹ <site>), as the screen does.
+	const named = data ? data.title : '';
+	useEffect( () => {
+		if ( error ) {
+			setTitle( __( 'Design', 'dx-ui' ) );
+		} else if ( named ) {
+			setTitle( TAB_LABELS[ tab ], named );
+		}
+	}, [ error, named, tab ] );
+
 	const refresh = () => setStamp( ( s ) => s + 1 );
 	const crumbs = [ { label: __( 'Designs', 'dx-ui' ), href: '#/' }, { label: data ? data.title : '…' } ];
 
@@ -289,7 +382,7 @@ export default function DesignScreen( { id, tab } ) {
 	}
 	if ( ! data ) {
 		return (
-			<Page title="…" crumbs={ crumbs }>
+			<Page title="…" crumbs={ crumbs } ready={ false }>
 				<Spinner />
 			</Page>
 		);
@@ -318,7 +411,7 @@ export default function DesignScreen( { id, tab } ) {
 		<Page title={ data.title } crumbs={ crumbs } meta={ meta } actions={ actions } className="dxui-page--design">
 			<StatusChips status={ s } id={ id } />
 			<Tabs id={ id } tab={ tab } counts={ counts } />
-			<div className="dxui-tab" role="tabpanel" key={ tab }>
+			<div className="dxui-tab" key={ tab }>
 				{ tab === 'overview' && (
 					<>
 						<WhatsNext id={ id } items={ data.next } />
@@ -327,7 +420,7 @@ export default function DesignScreen( { id, tab } ) {
 				) }
 				{ tab === 'pages' && (
 					<>
-						<PagesList items={ s.items } />
+						<PagesList id={ id } items={ s.items } onChecked={ setData } />
 						<SitePages design={ id } />
 						<TeamPages design={ id } />
 					</>

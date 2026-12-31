@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DX_UI\Support;
 
+use DX_UI\Design\Design_Status;
 use DX_UI\Design\Document;
 use DX_UI\Design\Document_Store;
 use DX_UI\Structures\Design_Attach;
@@ -24,9 +25,12 @@ use DX_UI\Structures\Design_Attach;
  *   wp dx-ui design variation <id>         the design's theme.json style variation, as the file it would be
  *   wp dx-ui design variation <id> --apply | --clear | --write
  *                                            make it the site's style / the theme's own again / write it into the theme's styles folder
+ *   wp dx-ui design checks <id> [--again] [--format=json]
+ *                                            what the import checks found on each page of the design, where, and what to do about it;
+ *                                            --again checks the pages again first (Design_Status::check_again())
  *
- * list, the summary and the variation read only; rebuild writes the document on the design's Home, --apply an option, --write a file
- * in the plugin's own theme, and nothing else.
+ * list, the summary, the variation and the checks read only; rebuild writes the document on the design's Home, --apply an option,
+ * --write a file in the plugin's own theme, checks --again what the checks find on the pages they check, and nothing else.
  */
 final class Design_Cli {
 
@@ -71,6 +75,11 @@ final class Design_Cli {
 					array(
 						'type'     => 'flag',
 						'name'     => 'write',
+						'optional' => true,
+					),
+					array(
+						'type'     => 'flag',
+						'name'     => 'again',
 						'optional' => true,
 					),
 				),
@@ -118,6 +127,37 @@ final class Design_Cli {
 				\WP_CLI::error( $json->get_error_message() );
 			}
 			\WP_CLI::line( rtrim( $json ) );
+
+			return;
+		}
+		if ( 'checks' === $what ) {
+			$home = Document_Store::home_of( (int) ( $args[1] ?? 0 ) );
+			if ( $home < 1 ) {
+				\WP_CLI::error( 'No design has a page with this id.' );
+			}
+			if ( ! empty( $assoc['again'] ) ) {
+				\WP_CLI::log( sprintf( 'Checked again: %d page(s).', count( Design_Status::check_again( $home ) ) ) );
+			}
+			$pages = Design_Status::pages( $home, true );
+			if ( 'json' === ( $assoc['format'] ?? '' ) ) {
+				\WP_CLI::line( (string) wp_json_encode( $pages, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+
+				return;
+			}
+			foreach ( $pages as $page ) {
+				$checks = $page['checks'];
+				if ( null === $checks ) {
+					\WP_CLI::line( sprintf( '#%d %s — not checked (not made by an import)', $page['id'], $page['title'] ) );
+					continue;
+				}
+				\WP_CLI::line( sprintf( '#%d %s — %s%s', $page['id'], $page['title'], $checks['found'] > 0 ? $checks['found'] . ' to fix' : 'nothing found', $checks['changed'] ? ' (the page changed since it was checked)' : '' ) );
+				foreach ( (array) ( $checks['findings'] ?? array() ) as $finding ) {
+					\WP_CLI::line( sprintf( '    %s, %s: %s %s', $finding['check'], $finding['where'], (string) preg_replace( '/\s+/', ' ', (string) $finding['detail'] ), $finding['fix'] ) );
+					if ( '' !== (string) ( $finding['snippet'] ?? '' ) ) {
+						\WP_CLI::line( '      ' . $finding['snippet'] );
+					}
+				}
+			}
 
 			return;
 		}

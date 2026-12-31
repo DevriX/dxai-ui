@@ -38,20 +38,29 @@ final class Secret_Store {
 	}
 
 	public static function decrypt( string $payload ): string {
+		return self::open( $payload ) ?? '';
+	}
+
+	/**
+	 * The text a stored payload holds, or null when there is one but it cannot be read: sealed under another key than the site
+	 * has now (its AUTH_KEY and SECURE_AUTH_KEY, or DX_UI_SECRETS_KEY, changed since, or the database came from another site), or
+	 * not a payload at all. An empty payload holds an empty text.
+	 */
+	public static function open( string $payload ): ?string {
 		if ( $payload === '' ) {
 			return '';
 		}
 
 		$raw = base64_decode( $payload, true );
 		if ( false === $raw || strlen( $raw ) < self::NONCE_BYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES ) {
-			return '';
+			return null;
 		}
 
 		$nonce      = substr( $raw, 0, self::NONCE_BYTES );
 		$ciphertext = substr( $raw, self::NONCE_BYTES );
 		$plain      = sodium_crypto_secretbox_open( $ciphertext, $nonce, self::key() );
 
-		return false === $plain ? '' : $plain;
+		return false === $plain ? null : $plain;
 	}
 
 	public static function mask( string $value ): string {

@@ -42,8 +42,13 @@ final class Copy_Writer {
 	/** @var array<string, bool> The KEEP of the page being walked. */
 	private static array $keep = array();
 
-	/** Blocks sent in one request. */
-	private const PER_CALL = 140;
+	/**
+	 * The size of a part, sent in a request of its own: about this many blocks, or this many characters of their words, so its
+	 * answer comes back well within the minute a host gives a request. A part ends between two sections, or inside one twice
+	 * that size.
+	 */
+	private const PER_CALL   = 40;
+	private const PART_CHARS = 3000;
 
 	/** Leaf blocks whose text is one element: name => kind. */
 	private const LEAF = array(
@@ -141,22 +146,29 @@ final class Copy_Writer {
 	/**
 	 * Ask the engine and return what it proposes, without saving anything.
 	 *
+	 * The page's words are asked for in parts (chunks()). Without $part every part is asked for here, one after the other; with
+	 * it only that part (from 0), and the answer has that part's blocks: the screen asks for the parts one request at a time, so
+	 * no request waits for more than one answer. The fingerprint is the whole page's either way.
+	 *
 	 * @param array{topic?:string, reference?:string, notes?:string, reference_text?:string}|null $override
-	 * @return array{engine:string, fingerprint:string, blocks:array<int, array<string, mixed>>, flags:array<int, string>, changed:int}|\WP_Error
+	 * @return array{engine:string, fingerprint:string, blocks:array<int, array<string, mixed>>, flags:array<int, string>, changed:int, part:int|null, parts:int}|\WP_Error
 	 */
-	public static function propose( int $page_id, ?array $override = null, bool $facts = false ): array|\WP_Error {
+	public static function propose( int $page_id, ?array $override = null, bool $facts = false, ?int $part = null ): array|\WP_Error {
 		$items = self::inventory( $page_id );
 		if ( $items === array() ) {
 			return new \WP_Error( 'dx_ui_copy_empty', __( 'This page has no text blocks to rewrite.', 'dx-ui' ), array( 'status' => 400 ) );
+		}
+		$chunks = self::chunks( $items );
+		if ( $part !== null && ! isset( $chunks[ $part ] ) ) {
+			return new \WP_Error( 'dx_ui_copy_part', __( 'The page has no such part any more. Write its words again.', 'dx-ui' ), array( 'status' => 409 ) );
 		}
 		$engine = self::engine();
 		if ( is_wp_error( $engine ) ) {
 			return $engine;
 		}
-		$chunks = self::chunks( $items );
-		$got    = array();
-		$flags  = array();
-		foreach ( $chunks as $i => $chunk ) {
+		$got   = array();
+		$flags = array();
+		foreach ( $part === null ? $chunks : array( $part => $chunks[ $part ] ) as $i => $chunk ) {
 			$req  = self::request( $page_id, $chunk, $override, $facts, $i + 1, count( $chunks ) );
 			$text = $engine->complete( $req['system'], $req['user'], array( 'max_tokens' => 16000 ) );
 			if ( is_wp_error( $text ) ) {
@@ -171,7 +183,7 @@ final class Copy_Writer {
 		}
 		$out     = array();
 		$changed = 0;
-		foreach ( $items as $item ) {
+		foreach ( $part === null ? $items : $chunks[ $part ] as $item ) {
 			$after = isset( $got[ $item['id'] ] ) ? self::clean( $got[ $item['id'] ] ) : $item['html'];
 			$diff  = $after !== $item['html'] && trim( wp_strip_all_tags( $after ) ) !== '';
 			$changed += $diff ? 1 : 0;
@@ -191,6 +203,8 @@ final class Copy_Writer {
 			'blocks'      => $out,
 			'flags'       => array_values( array_unique( array_map( 'sanitize_text_field', $flags ) ) ),
 			'changed'     => $changed,
+			'part'        => $part,
+			'parts'       => count( $chunks ),
 		);
 	}
 
@@ -364,22 +378,29 @@ final class Copy_Writer {
 	}
 
 	/**
-	 * The items in requests of a size the provider answers in full, cut between sections.
+	 * The items in parts of about PER_CALL blocks or PART_CHARS characters, cut between sections; a section twice that size is
+	 * cut where it reaches it.
 	 *
 	 * @param array<int, array{id:string, section:string, kind:string, html:string, text:string}> $items
 	 * @return array<int, array<int, array{id:string, section:string, kind:string, html:string, text:string}>>
 	 */
-	private static function chunks( array $items ): array {
-		$out  = array();
-		$cur  = array();
-		$last = null;
+	public static function chunks( array $items ): array {
+		$out   = array();
+		$cur   = array();
+		$chars = 0;
+		$last  = null;
 		foreach ( $items as $item ) {
-			if ( count( $cur ) >= self::PER_CALL && $item['section'] !== $last ) {
+			$len  = strlen( $item['html'] );
+			$full = count( $cur ) >= self::PER_CALL || $chars + $len > self::PART_CHARS;
+			$over = count( $cur ) >= 2 * self::PER_CALL || $chars + $len > 2 * self::PART_CHARS;
+			if ( $cur !== array() && ( ( $full && $item['section'] !== $last ) || $over ) ) {
 				$out[] = $cur;
 				$cur   = array();
+				$chars = 0;
 			}
-			$cur[] = $item;
-			$last  = $item['section'];
+			$cur[]  = $item;
+			$chars += $len;
+			$last   = $item['section'];
 		}
 		if ( $cur !== array() ) {
 			$out[] = $cur;

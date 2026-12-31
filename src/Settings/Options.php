@@ -35,7 +35,7 @@ final class Options {
 	public static function defaults(): array {
 		return array(
 			'active_engine'     => 'claude',
-			'anthropic_model'   => 'claude-sonnet-5',
+			'anthropic_model'   => \DX_UI\Engines\Claude_Engine::DEFAULT_MODEL,
 			'openai_model'      => 'gpt-5.6',
 			'grok_model'        => 'grok-4.6',
 			'deepseek_model'    => 'deepseek-v4-pro',
@@ -71,12 +71,7 @@ final class Options {
 	 * @return array<string, mixed>
 	 */
 	public static function get(): array {
-		$stored = get_option( self::OPTION_KEY, array() );
-		if ( ! is_array( $stored ) ) {
-			$stored = array();
-		}
-
-		$settings = array_merge( self::defaults(), $stored );
+		$settings = array_merge( self::defaults(), self::stored() );
 
 		foreach ( self::SECRET_FIELDS as $field ) {
 			if ( ! empty( $settings[ $field ] ) && is_string( $settings[ $field ] ) ) {
@@ -88,17 +83,32 @@ final class Options {
 	}
 
 	/**
-	 * Public payload for the admin SPA (secrets masked).
+	 * The option as stored, the keys still sealed.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function stored(): array {
+		$stored = get_option( self::OPTION_KEY, array() );
+
+		return is_array( $stored ) ? $stored : array();
+	}
+
+	/**
+	 * Public payload for the admin SPA (secrets masked). `<key>_unreadable` says a key is saved but cannot be read any more
+	 * (Secret_Store::open()), so the screen can say why the field is empty instead of showing it as never filled in.
 	 *
 	 * @return array<string, mixed>
 	 */
 	public static function get_public(): array {
 		$settings = self::get();
+		$stored   = self::stored();
 		foreach ( self::SECRET_FIELDS as $field ) {
 			$raw                                = (string) ( $settings[ $field ] ?? '' );
+			$payload                            = is_string( $stored[ $field ] ?? null ) ? $stored[ $field ] : '';
 			$settings[ $field ]                 = '';
 			$settings[ $field . '_masked' ]     = Secret_Store::mask( $raw );
 			$settings[ $field . '_configured' ] = $raw !== '';
+			$settings[ $field . '_unreadable' ] = $raw === '' && $payload !== '' && Secret_Store::open( $payload ) === null;
 		}
 
 		$settings['has_llm']   = ! empty( $settings['anthropic_api_key_configured'] )
@@ -121,12 +131,18 @@ final class Options {
 	}
 
 	/**
+	 * Saves what the input names. A key is set by a new value; an empty field leaves the saved key as it is stored, a key that can
+	 * no longer be read included, so saving the rest of the settings does not drop it; `remove_secrets`, a list of key fields,
+	 * takes saved keys away (a new value given with it wins).
+	 *
 	 * @param array<string, mixed> $input
 	 * @return array<string, mixed>
 	 */
 	public static function save( array $input ): array {
 		$current = self::get();
+		$stored  = self::stored();
 		$next    = $current;
+		$remove  = is_array( $input['remove_secrets'] ?? null ) ? $input['remove_secrets'] : array();
 
 		$text_fields = array(
 			'active_engine',
@@ -159,20 +175,18 @@ final class Options {
 			);
 		}
 
-		foreach ( self::SECRET_FIELDS as $field ) {
-			if ( ! array_key_exists( $field, $input ) ) {
-				continue;
-			}
-			$value = trim( (string) $input[ $field ] );
-			if ( $value === '' ) {
-				continue;
-			}
-			$next[ $field ] = $value;
-		}
-
 		$persisted = $next;
 		foreach ( self::SECRET_FIELDS as $field ) {
-			$persisted[ $field ] = Secret_Store::encrypt( (string) $next[ $field ] );
+			$value = array_key_exists( $field, $input ) && is_scalar( $input[ $field ] ) ? trim( (string) $input[ $field ] ) : '';
+			if ( $value !== '' ) {
+				$next[ $field ]      = $value;
+				$persisted[ $field ] = Secret_Store::encrypt( $value );
+			} elseif ( in_array( $field, $remove, true ) ) {
+				$next[ $field ]      = '';
+				$persisted[ $field ] = '';
+			} else {
+				$persisted[ $field ] = is_string( $stored[ $field ] ?? null ) ? $stored[ $field ] : '';
+			}
 		}
 
 		update_option( self::OPTION_KEY, $persisted, false );

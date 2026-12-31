@@ -12,7 +12,7 @@ namespace DX_UI\Pages;
 use DX_UI\Theme\Capabilities;
 
 /**
- * The plugin carries one template, American Restoration's: the sections built by hand and the layouts (data/block-library), written in
+ * The plugin carries one template, the team's DX theme's: the sections built by hand and the layouts (data/block-library), written in
  * that theme's blocks, classes and colours, for that theme and the DX themes made from it. A site whose theme has no template gets the
  * generic library: the same sections, in core blocks, with the colours this theme's palette has for the same roles (Block_Library::fill
  * translates them as it makes them). The templates a site has may grow (a filter now; uploaded ones later).
@@ -49,7 +49,7 @@ final class Template {
 		$all = Library_Store::all() + array(
 			self::BUILT_IN => array(
 				'slug'    => self::BUILT_IN,
-				'label'   => 'American Restoration',
+				'label'   => self::built_in_label(),
 				'themes'  => Block_Library::themes(),
 				'kinds'   => array( 'dx' ),
 				'extends' => '',
@@ -65,6 +65,16 @@ final class Template {
 		 * @param array<string, array<string, mixed>> $all By slug.
 		 */
 		return (array) apply_filters( 'dx_ui_templates', $all );
+	}
+
+	/**
+	 * The built-in template's name: the name its theme gives itself where the site has the theme, else what it is.
+	 */
+	public static function built_in_label(): string {
+		$theme = wp_get_theme( self::BUILT_IN );
+		$name  = $theme->exists() ? trim( (string) $theme->get( 'Name' ) ) : '';
+
+		return $name !== '' ? $name : __( 'The team’s DX theme', 'dx-ui' );
 	}
 
 	/**

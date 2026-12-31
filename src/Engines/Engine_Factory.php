@@ -19,10 +19,10 @@ final class Engine_Factory {
 	 * @var array<string, string>
 	 */
 	private const MODEL_ALIASES = array(
-		'claude-3.5-sonnet'  => 'claude-sonnet-5',
-		'claude-3.7-sonnet'  => 'claude-sonnet-5',
-		'claude-3-5-sonnet'  => 'claude-sonnet-5',
-		'claude-3-7-sonnet'  => 'claude-sonnet-5',
+		'claude-3.5-sonnet'  => 'claude-sonnet-5-5',
+		'claude-3.7-sonnet'  => 'claude-sonnet-5-5',
+		'claude-3-5-sonnet'  => 'claude-sonnet-5-5',
+		'claude-3-7-sonnet'  => 'claude-sonnet-5-5',
 		'gpt-4o'             => 'gpt-4o',
 		'gpt-4o-mini'        => 'gpt-4o-mini',
 		'grok-3'             => 'grok-4.6',
@@ -60,8 +60,11 @@ final class Engine_Factory {
 				'id'     => 'claude',
 				'label'  => 'Anthropic Claude',
 				'models' => array(
-					array( 'id' => 'claude-sonnet-5', 'label' => 'Claude Sonnet 5 (recommended)' ),
-					array( 'id' => 'claude-opus-5', 'label' => 'Claude Opus 5' ),
+					array( 'id' => 'claude-sonnet-5-5', 'label' => 'Claude Sonnet 5.5 (recommended)' ),
+					array( 'id' => 'claude-opus-5-5', 'label' => 'Claude Opus 5.5' ),
+					array( 'id' => 'claude-haiku-5-5', 'label' => 'Claude Haiku 5.5' ),
+					array( 'id' => 'claude-sonnet-5', 'label' => 'Claude Sonnet 5 (previous)' ),
+					array( 'id' => 'claude-opus-5', 'label' => 'Claude Opus 5 (previous)' ),
 					array( 'id' => 'claude-3.7-sonnet', 'label' => 'Claude 3.7 Sonnet (alias)' ),
 					array( 'id' => 'claude-3.5-sonnet', 'label' => 'Claude 3.5 Sonnet (alias)' ),
 				),

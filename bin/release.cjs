@@ -70,6 +70,7 @@ need(fs.existsSync(path.join(DST, 'runtime/dx-ui-runtime.php')), 'the runtime lo
 need(fs.existsSync(path.join(DST, 'templates/dxui-template.php')) && fs.existsSync(path.join(DST, 'templates/dxui-blank.php')), 'both page templates ship (the DX template, and DX Blank for the pages of earlier imports)');
 need(fs.existsSync(path.join(DST, 'themes/dx-base/style.css')) && fs.existsSync(path.join(DST, 'themes/dx-base/header.php')), 'the DX Base theme ships (the Template card installs it from the plugin)');
 need(fs.existsSync(path.join(DST, 'assets/vendor/lucide.min.js')), 'the icon runtime ships (assets/vendor/lucide.min.js: Assets::lucide_src() loads it on a page with icons, the admin too)');
+need(fs.existsSync(path.join(DST, 'assets/vendor/lucide-LICENSE.txt')), 'Lucide\'s licence ships with it (assets/vendor/lucide-LICENSE.txt, ISC and MIT)');
 const un = read('uninstall.php');
 need(!/wp_delete_post\s*\(/.test(un), 'uninstall.php never deletes posts');
 need(/dx_ui_keep_runtime/.test(un), 'uninstall.php keeps the runtime');

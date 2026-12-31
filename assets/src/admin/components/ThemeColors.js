@@ -30,6 +30,8 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 	const [ showAll, setShowAll ] = useState( false );
 	const [ busy, setBusy ] = useState( false );
 	const [ saved, setSaved ] = useState( '' );
+	// What an action could not do: said beside its buttons, and the panel stays. `error` is for the panel that could not be read.
+	const [ failed, setFailed ] = useState( '' );
 
 	useEffect( () => {
 		apiFetch( { path: '/dx-ui/v1/theme-colors' } )
@@ -55,8 +57,11 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 		}
 	}, [ home, data ] );
 
-	// The "Saved" note belongs to the design it was saved for.
-	useEffect( () => setSaved( '' ), [ home ] );
+	// The "Saved" note, and what could not be done, belong to the design they were said for.
+	useEffect( () => {
+		setSaved( '' );
+		setFailed( '' );
+	}, [ home ] );
 
 	if ( error ) {
 		return <Notice status="error" isDismissible={ false }>{ error }</Notice>;
@@ -80,6 +85,7 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 	function classes( action ) {
 		setBusy( true );
 		setSaved( '' );
+		setFailed( '' );
 		apiFetch( { path: '/dx-ui/v1/theme-colors/classes', method: 'POST', data: { design: home, action } } )
 			.then( ( report ) => {
 				setData( { ...data, designs: data.designs.map( ( d ) => ( d.id === report.id ? report : d ) ) } );
@@ -93,13 +99,14 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 						: __( 'The design’s own classes are back.', 'dx-ui' )
 				);
 			} )
-			.catch( ( e ) => setError( e.message || __( 'Could not change the classes.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'Could not change the classes.', 'dx-ui' ) ) )
 			.finally( () => setBusy( false ) );
 	}
 
 	function save( propose ) {
 		setBusy( true );
 		setSaved( '' );
+		setFailed( '' );
 		const overrides = {};
 		design.rows.forEach( ( r ) => {
 			if ( ( draft[ r.token ] || '' ) !== ( r.to || '' ) ) {
@@ -115,7 +122,7 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 				setData( { ...data, designs: data.designs.map( ( d ) => ( d.id === report.id ? report : d ) ) } );
 				setSaved( propose ? __( 'Proposed again for this theme.', 'dx-ui' ) : __( 'Saved. The pages of this design show it on their next load.', 'dx-ui' ) );
 			} )
-			.catch( ( e ) => setError( e.message || __( 'Could not save.', 'dx-ui' ) ) )
+			.catch( ( e ) => setFailed( e.message || __( 'Could not save.', 'dx-ui' ) ) )
 			.finally( () => setBusy( false ) );
 	}
 
@@ -258,6 +265,7 @@ export default function ThemeColors( { design: fixed = 0 } ) {
 								</div>
 							) }
 							{ saved && <Notice status="success" isDismissible={ false }>{ saved }</Notice> }
+							{ failed && <Notice status="error" onRemove={ () => setFailed( '' ) }>{ failed }</Notice> }
 							<div className="dxui-actions">
 								<Button variant="primary" onClick={ () => save( false ) } isBusy={ busy } disabled={ busy }>
 									{ __( 'Save', 'dx-ui' ) }

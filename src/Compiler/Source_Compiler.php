@@ -181,9 +181,8 @@ final class Source_Compiler {
 		 * header and the forms with them.
 		 */
 		$blog_native = $this->policy->is_dynamic( array(), 'blog' );
-		$seeded      = array();
 		if ( $blog_native ) {
-			$structures = $this->hydrate_blog_structures( $structures, $page_title, $seeded );
+			$structures = $this->hydrate_blog_structures( $structures );
 		}
 		// Always assemble from native blocks (header/nav/footer/hero/…). Never
 		// ship a single-page <!-- wp:html --> fidelity blob.
@@ -217,7 +216,7 @@ final class Source_Compiler {
 			$page_structures = is_array( $page['structures'] ?? null ) ? $page['structures'] : array();
 			$page_structures = $rewriter->rewrite_all( $page_structures );
 			if ( $blog_native ) {
-				$page_structures = $this->hydrate_blog_structures( $page_structures, (string) ( $page['block_title'] ?? $page_title ), $seeded );
+				$page_structures = $this->hydrate_blog_structures( $page_structures );
 			}
 			$page_markup                              = $this->markup_from_structures( $page_structures );
 			$compiled_pages[ $i ]['structures']       = $page_structures;
@@ -252,7 +251,6 @@ final class Source_Compiler {
 			// connectors, which read it off the upload, and
 			// Structure_Repository::save(), which records it on each page.
 			'source_name'      => (string) ( $payload['source_name'] ?? '' ),
-			'seeded_posts'     => $seeded,
 			// Carried so the repository rewrites on the same terms the compiler
 			// already used, instead of re-reading the option and disagreeing.
 			'structure_mode'   => $this->policy->to_array(),
@@ -381,11 +379,24 @@ final class Source_Compiler {
 			return array();
 		}
 
-		// Unwrap the template's single root <div>: it is the page.
+		/*
+		 * Unwrap the template's single root <div>: it is the page. A
+		 * <template> is never shown, so it is no part of the page: an export
+		 * can put `<template id="__bundler_thumbnail">` (its preview picture)
+		 * beside the root, and counted, the root was not unwrapped and the
+		 * whole page became one band, with no header, menu or footer. The
+		 * HTML path leaves it out the same way (compile_html_document()).
+		 */
+		$shown         = static fn( \DOMNode $parent ): array => array_values(
+			array_filter(
+				iterator_to_array( $parent->childNodes ),
+				static fn( $n ) => $n instanceof \DOMElement && strtolower( $n->tagName ) !== 'template'
+			)
+		);
 		$wrapper_class = '';
 		$wrapper_style = '';
 		$root          = $body;
-		$children      = array_values( array_filter( iterator_to_array( $body->childNodes ), static fn( $n ) => $n instanceof \DOMElement ) );
+		$children      = $shown( $body );
 		if ( count( $children ) === 1 && $children[0] instanceof \DOMElement && strtolower( $children[0]->tagName ) === 'div' ) {
 			$root          = $children[0];
 			$wrapper_class = trim( (string) $root->getAttribute( 'class' ) );
@@ -405,7 +416,7 @@ final class Source_Compiler {
 		 * landmarks of the same kind travel as one structure — both headers in
 		 * the part, each still showing only at its own widths.
 		 */
-		$nodes = array_values( array_filter( iterator_to_array( $root->childNodes ), static fn( $n ) => $n instanceof \DOMElement ) );
+		$nodes = $shown( $root );
 		// A plain <main> is only a landmark around the bands: its bands become
 		// structures of their own, so the page's sections are top-level blocks
 		// rather than one group (Design_Html::is_plain_main()).
@@ -692,10 +703,7 @@ final class Source_Compiler {
 
 		$is_dc   = $path !== '' && $this->is_dc_html( $path, $full );
 		$scripts = $is_dc ? '' : $this->scripts_from_html( $full, $sources );
-		$html    = $is_dc ? $this->normalize_dc_html( $full ) : $full;
-		if ( preg_match( '/<body[^>]*>([\s\S]*?)<\/body>/i', $html, $m ) ) {
-			$html = $m[1];
-		}
+		$html    = self::body_of( $is_dc ? $this->normalize_dc_html( $full ) : $full );
 
 		/*
 		 * The body's own children are the structures, read from the DOM the
@@ -740,7 +748,7 @@ final class Source_Compiler {
 			foreach ( $elements as $element ) {
 				$tag = strtolower( $element->tagName );
 				if ( $tag === 'style' ) {
-					$hover_css .= trim( (string) $element->textContent ) . "\n";
+					$hover_css .= trim( Css_Scoper::under_media( $element->getAttribute( 'media' ), trim( (string) $element->textContent ) ) ) . "\n";
 					continue;
 				}
 				if ( ! in_array( $tag, array( 'script', 'noscript', 'template', 'link', 'meta' ), true ) ) {
@@ -867,6 +875,113 @@ final class Source_Compiler {
 			'wrapper_class'    => $wrapper_class,
 			'wrapper_style'    => $wrapper_style,
 		);
+	}
+
+	/**
+	 * The markup of a document's body, where a browser finds it.
+	 *
+	 * The tags are looked for outside comments and the text of script, style, title, textarea and the other elements whose
+	 * content is text: a `document.write('</body>')` or an old `<!-- </body> -->` no longer ends the page there, and a
+	 * `<body>` in a comment of the head does not start it. A document without a `<body>` tag (valid HTML) starts its body
+	 * where its head ends: after `</head>`, or after the title, meta, link, base, style and script that open it, so the
+	 * title is not read as the page's first band and the header after it stays the site's. Markup that is not a whole
+	 * document (no doctype, `<html>` or `<head>` before its content) is the body as it is.
+	 *
+	 * In the text of a script or a style an end tag is written `<\/x>`, as JSON in a script is: the same text in a JavaScript
+	 * or CSS string. The parser the bands are read with (libxml 2.9) closes the page at a `</body>` or `</html>` even in a
+	 * script, so a `document.write('</body>')` lost every band after it, and drops any other end tag there: `"</span>"`
+	 * became `""`, `content:"</b>"` became `content:""`. The page script itself is read from the document as written
+	 * (scripts_from_html()).
+	 */
+	private static function body_of( string $html ): string {
+		$escaped = '';
+		$at      = 0;
+		foreach ( self::text_spans( $html ) as [ $from, $to, $tag ] ) {
+			if ( $tag === 'script' || $tag === 'style' ) {
+				$text     = substr( $html, $from, $to - $from );
+				$escaped .= substr( $html, $at, $from - $at ) . ( preg_replace( '/<\/(?=[A-Za-z])/', '<\\/', $text ) ?? $text );
+				$at       = $to;
+			}
+		}
+		$html = $escaped . substr( $html, $at );
+		$mask = '';
+		$at   = 0;
+		foreach ( self::text_spans( $html ) as [ $from, $to ] ) {
+			$mask .= substr( $html, $at, $from - $at ) . str_repeat( ' ', $to - $from );
+			$at    = $to;
+		}
+		$mask .= substr( $html, $at );
+		$len   = strlen( $mask );
+
+		if ( preg_match( '/<body(?=[\s\/>])[^>]*>/i', $mask, $open, PREG_OFFSET_CAPTURE ) === 1 ) {
+			$start = (int) $open[0][1] + strlen( (string) $open[0][0] );
+		} elseif ( preg_match( '/^(?:\xEF\xBB\xBF)?\s*(?:<!doctype|<html|<head)(?=[\s\/>])/i', $mask ) === 1 ) {
+			// The head's own elements, as a browser puts them in the head before the body begins.
+			$start = str_starts_with( $mask, "\xEF\xBB\xBF" ) ? 3 : 0;
+			$start += strspn( $mask, " \t\n\r\f", $start );
+			while ( $start < $len ) {
+				if ( preg_match( '/\G(?:<!doctype(?=[\s>])|<\/?(?:html|head)(?=[\s\/>])|<(?:base|basefont|bgsound|link|meta)(?=[\s\/>]))[^>]*>/i', $mask, $m, 0, $start ) === 1 ) {
+					$start += strlen( $m[0] );
+				} elseif ( preg_match( '/\G<(title|style|script|noscript|template)(?=[\s\/>])[^>]*>/i', $mask, $m, 0, $start ) === 1 ) {
+					$close = strpos( $mask, '>', self::end_tag_at( $mask, strtolower( $m[1] ), $start + strlen( $m[0] ) ) );
+					$start = $close === false ? $len : $close + 1;
+				} else {
+					break;
+				}
+				$start += strspn( $mask, " \t\n\r\f", $start );
+			}
+		} else {
+			return $html;
+		}
+		$end = $len;
+		if ( preg_match( '/<\/(?:body|html)\s*>/i', $mask, $close, PREG_OFFSET_CAPTURE, $start ) === 1 ) {
+			$end = (int) $close[0][1];
+		}
+
+		return substr( $html, $start, $end - $start );
+	}
+
+	/**
+	 * Where a document's comments and the text of its script, style, title, textarea and the other elements whose content
+	 * is text lie, in order: [ start, end, tag ] each, the tag '' for a comment (the whole comment). Read with strpos(), not
+	 * one pattern over the page: a lazy pattern over a page with a megabyte of inline script ran out of PCRE's backtracking
+	 * room and matched nothing.
+	 *
+	 * @return array<int, array{0:int, 1:int, 2:string}>
+	 */
+	private static function text_spans( string $html ): array {
+		$spans = array();
+		$len   = strlen( $html );
+		$pos   = 0;
+		while ( ( $lt = strpos( $html, '<', $pos ) ) !== false ) {
+			if ( substr( $html, $lt, 4 ) === '<!--' ) {
+				$close   = strpos( $html, '-->', $lt + 4 );
+				$pos     = $close === false ? $len : $close + 3;
+				$spans[] = array( $lt, $pos, '' );
+			} elseif ( preg_match( '/\G<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\s\/>])[^>]*>/i', $html, $m, 0, $lt ) === 1 ) {
+				$from    = $lt + strlen( $m[0] );
+				$pos     = self::end_tag_at( $html, strtolower( $m[1] ), $from );
+				$spans[] = array( $from, $pos, strtolower( $m[1] ) );
+			} else {
+				$pos = $lt + 1;
+			}
+		}
+
+		return $spans;
+	}
+
+	/** Where the end tag of an element whose content is text starts (`</script>`, `</SCRIPT >`), or the end of the document. */
+	private static function end_tag_at( string $html, string $tag, int $from ): int {
+		$after = strlen( $tag ) + 2;
+		while ( ( $at = stripos( $html, '</' . $tag, $from ) ) !== false ) {
+			$next = $html[ $at + $after ] ?? '>';
+			if ( $next === '>' || $next === '/' || ctype_space( $next ) ) {
+				return $at;
+			}
+			$from = $at + 1;
+		}
+
+		return strlen( $html );
 	}
 
 	/**
@@ -1094,12 +1209,10 @@ final class Source_Compiler {
 			if ( ! preg_match( '/\.(?:dc\.)?html?$/i', str_replace( '\\', '/', (string) $path ) ) ) {
 				continue;
 			}
-			if ( preg_match_all( '/<style\b[^>]*>([\s\S]*?)<\/style>/i', $code, $m ) ) {
-				foreach ( $m[1] as $css ) {
-					$css = trim( (string) $css );
-					if ( $css !== '' ) {
-						$chunks[] = $css;
-					}
+			foreach ( Css_Scoper::style_elements( $code ) as $css ) {
+				$css = trim( $css );
+				if ( $css !== '' ) {
+					$chunks[] = $css;
 				}
 			}
 		}
@@ -1189,7 +1302,7 @@ final class Source_Compiler {
 			return array();
 		}
 
-		return Menu_Tree::flatten( Menu_Tree::from_html( $html ) );
+		return Menu_Tree::flatten( Menu_Tree::from_html( $html, $type ) );
 	}
 
 	/**
@@ -1202,7 +1315,7 @@ final class Source_Compiler {
 			return array();
 		}
 
-		return Menu_Tree::from_html( $html );
+		return Menu_Tree::from_html( $html, $type );
 	}
 
 	/**
@@ -1257,28 +1370,29 @@ final class Source_Compiler {
 
 	/**
 	 * Related-article grids hydrate from source HTML (before/alongside blocks)
-	 * so card regexes still match and core/query is spliced as a real sibling.
+	 * so the cards are read as the design wrote them and core/query is spliced
+	 * as a real sibling. A section is taken for a list of articles by its
+	 * heading (Blog_Hydrator::HEADINGS); nothing is written to the site.
 	 *
 	 * @param array<int, array<string, mixed>> $structures
-	 * @param array<int, array<string, mixed>> $seeded     Receives the posts the Query Loops list.
 	 * @return array<int, array<string, mixed>>
 	 */
-	private function hydrate_blog_structures( array $structures, string $title, array &$seeded ): array {
-		$blog = new Blog_Hydrator();
+	private function hydrate_blog_structures( array $structures ): array {
+		$blog     = new Blog_Hydrator();
+		$headings = '/' . implode( '|', array_map( static fn( string $h ): string => preg_quote( $h, '/' ), Blog_Hydrator::HEADINGS ) ) . '/i';
 		foreach ( $structures as $i => $structure ) {
 			if ( ! is_array( $structure ) ) {
 				continue;
 			}
 			$src = (string) ( $structure['source_html'] ?? '' );
-			if ( $src === '' || ! preg_match( '/Related articles|Keep Reading|from our legal team|Latest from the blog/i', $src ) ) {
+			if ( $src === '' || ! preg_match( $headings, $src ) ) {
 				continue;
 			}
 			$wrapped  = "<!-- wp:html -->\n{$src}\n<!-- /wp:html -->";
-			$hydrated = $blog->hydrate( $wrapped, $title !== '' ? $title : (string) ( $structure['title'] ?? 'Blog' ) );
-			if ( $hydrated['markup'] !== $wrapped && str_contains( $hydrated['markup'], '<!-- wp:query' ) ) {
-				$structures[ $i ]['gutenberg_markup'] = $this->scrub_artifacts( $hydrated['markup'] );
+			$hydrated = $blog->hydrate( $wrapped );
+			if ( $hydrated !== $wrapped && str_contains( $hydrated, '<!-- wp:query' ) ) {
+				$structures[ $i ]['gutenberg_markup'] = $this->scrub_artifacts( $hydrated );
 				$structures[ $i ]['type']             = 'blog';
-				$seeded                               = array_merge( $seeded, $hydrated['seeded'] );
 			}
 		}
 

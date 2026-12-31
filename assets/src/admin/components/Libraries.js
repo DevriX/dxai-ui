@@ -6,7 +6,7 @@ import { dateOf } from '../router';
 import './libraries.css';
 
 /*
- * "Team libraries": the templates the site has for the pages made in the team's style — the built-in one (American Restoration's) and
+ * "Team libraries": the templates the site has for the pages made in the team's style — the built-in one (the team's DX theme's) and
  * the ones made here from the team's own exports (Libraries_Controller, Library_Store). Upload a WordPress export of a site the team
  * built (or a file of block markup) for a theme, and the plugin reads its sections into layouts; upload more to train it; the pages made
  * from a Home on that theme are laid out with them. A theme with none gets the generic library.
@@ -144,7 +144,7 @@ export default function Libraries() {
 				</div>
 			</div>
 			<p className="dxui-muted">
-				{ __( 'The sections the pages made in the team\'s style are laid out with, by theme. The plugin carries American Restoration\'s; a library made here from the team\'s own export (a WordPress export of a site they built, or a file of block markup) does the same for its theme — upload more exports to train it. A theme with no library gets the generic one: the same sections in core blocks, in the theme\'s colours.', 'dx-ui' ) }
+				{ __( 'The sections the pages made in the team\'s style are laid out with, by theme. The plugin carries the one for the team\'s DX theme; a library made here from the team\'s own export (a WordPress export of a site they built, or a file of block markup) does the same for its theme — upload more exports to train it. A theme with no library gets the generic one: the same sections in core blocks, in the theme\'s colours.', 'dx-ui' ) }
 				{ ' ' }
 				{ data.generic
 					? sprintf( /* translators: %s: the theme's name. */ __( 'This site runs %s, which has no library of its own: the generic library is in use.', 'dx-ui' ), data.themeName )

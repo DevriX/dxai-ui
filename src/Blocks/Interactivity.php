@@ -30,7 +30,8 @@ use DX_UI\Settings\Options;
  * (a click elsewhere, the scroll, Escape). The store is assets/js/interactivity.js, a script module on `@wordpress/interactivity`,
  * loaded only on a page that has states. The runtime then leaves the states to it and keeps the rest (the reveal on approach, the
  * counting numbers, the Radix parts, the rails). Words that change with a state (`data-dxui-text-<state>`) the store writes itself:
- * a `data-wp-text` could not know the reading the page was compiled at before the machine is seeded.
+ * a `data-wp-text` could not know the reading the page was compiled at before the machine is seeded. The attributes that change
+ * with a state (`data-dxui-attr-<state>`) it sets the same way.
  *
  * Nothing stored changes: the directives are added at render time and gone when the setting is off, so the two can be compared on
  * the same page (bin/verify-interactivity.php).
@@ -56,10 +57,10 @@ final class Interactivity {
 		return (bool) apply_filters( 'dx_ui_interactivity', ! empty( Options::get()['interactivity'] ) );
 	}
 
-	/** Whether markup holds a state the compiler marked (a trigger, a projection, a panel, a word map, a disabled control). */
+	/** Whether markup holds a state the compiler marked (a trigger, a projection, a panel, a word or attribute map, a disabled control). */
 	public static function has_states( string $markup ): bool {
 		return preg_match( '/(?:^|[\s"])dxui-(?:toggle|cls|on|off)-[A-Za-z_$]/', $markup ) === 1
-			|| str_contains( $markup, 'data-dxui-text-' ) || str_contains( $markup, 'data-dxui-disabled' );
+			|| str_contains( $markup, 'data-dxui-text-' ) || str_contains( $markup, 'data-dxui-attr-' ) || str_contains( $markup, 'data-dxui-disabled' );
 	}
 
 	public function register_module(): void {
@@ -175,6 +176,10 @@ final class Interactivity {
 		}
 		if ( $has( 'data-dxui-disabled' ) ) {
 			$out[] = 'data-wp-bind--disabled="state.off"';
+		}
+		// A form whose submit moves a state (Dc_Renderer::wire_submit()).
+		if ( $has( 'data-dxui-submit' ) ) {
+			$out[] = 'data-wp-on--submit="actions.submit"';
 		}
 
 		return $out;

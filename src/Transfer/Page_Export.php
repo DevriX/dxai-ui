@@ -66,8 +66,8 @@ final class Page_Export {
 		return self::CORE_MEDIA_ID_ATTRS + \DX_UI\Theme\Capabilities::media_id_attrs();
 	}
 
-	/** Meta the target keeps for itself, never carried from a source. */
-	private const SKIP_META = array( Package::KEY_META, Package::SOURCE_META );
+	/** Meta the target keeps for itself, never carried from a source: a page's attachments are this site's (Image_Sizes::IDS_META). */
+	private const SKIP_META = array( Package::KEY_META, Package::SOURCE_META, \DX_UI\Media\Image_Sizes::IDS_META );
 
 	/** @var array<int, string> */
 	private array $warnings = array();

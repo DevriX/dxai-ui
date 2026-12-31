@@ -87,6 +87,14 @@ const wp = {
 		Button: stub(),
 		SelectControl: stub(),
 	},
+	// Read at the top of the bundle (`const { createHigherOrderComponent } =
+	// wp.compose;`) or by its filters as it loads: without them it throws
+	// before a single block registers. Nothing here takes part in save().
+	compose: { createHigherOrderComponent: ( fn ) => fn },
+	data: { select: () => ( {} ), subscribe: () => () => {}, dispatch: () => ( {} ) },
+	domReady: () => {},
+	richText: {},
+	apiFetch: () => Promise.resolve( {} ),
 };
 
 /*
@@ -185,6 +193,13 @@ const cases = JSON.parse( fs.readFileSync( file, 'utf8' ) );
 
 const defaults = {};
 for ( const [ key, spec ] of Object.entries( settings.attributes ) ) {
+	// core's custom-class-name support replaces a block's `className`
+	// attribute with a bare `{ type: 'string' }` as it registers
+	// (block-editor.js, addAttribute), so the editor never applies a default
+	// written for it: a countup stored without a class stays without one.
+	if ( key === 'className' && settings.supports?.customClassName !== false ) {
+		continue;
+	}
 	if ( 'default' in spec ) {
 		defaults[ key ] = spec.default;
 	}
@@ -192,14 +207,39 @@ for ( const [ key, spec ] of Object.entries( settings.attributes ) ) {
 
 console.log( 'declared attributes:', Object.keys( settings.attributes ).join( ', ' ) );
 
+/*
+ * The attribute set the editor holds when it validates a stored block: the
+ * declared defaults, then what the comment holds. When that does not save to
+ * the stored bytes, core retries once with the classes read off the stored
+ * root element (blocks.js, applyBuiltInValidationFixes → fixCustomClassname):
+ * a class the comment leaves out — the server drops `className` when it
+ * equals its registered default — is taken from the markup.
+ */
+function editorSave( row ) {
+	const attributes = Object.assign( {}, defaults, row.attributes );
+	const first = saveContent( attributes );
+	if ( first === row.html ) {
+		return first;
+	}
+	const { className: omitted, ...sans } = attributes;
+	const generated = classesOf( saveContent( sans ) );
+	const custom = classesOf( row.html ).filter( ( c ) => ! generated.includes( c ) );
+	if ( custom.length ) {
+		sans.className = custom.join( ' ' );
+	}
+	return saveContent( sans );
+}
+
+function classesOf( html ) {
+	const m = /^<[a-z][\w-]*\b[^>]*?\sclass="([^"]*)"/i.exec( html );
+	return m ? m[ 1 ].trim().split( /\s+/ ).filter( Boolean ) : [];
+}
+
 let fail = 0;
 for ( const row of cases ) {
-	// The parser applies declared defaults before save() ever runs, so compare
-	// against the same attribute set the editor would hold.
-	const attributes = Object.assign( {}, defaults, row.attributes );
 	let got;
 	try {
-		got = saveContent( attributes );
+		got = editorSave( row );
 	} catch ( e ) {
 		got = 'threw: ' + e.message;
 	}

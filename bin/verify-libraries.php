@@ -2,11 +2,13 @@
 /**
  * The team libraries (templates) a site keeps in its uploads (Pages\Library_Store, Pages\Template, API\Libraries_Controller): a library
  * made from an export of a fixture site, built into layouts, in use for its theme before the built-in template, extended with the built-in
- * one, removed again; the files refused; who may call the routes.
+ * one, removed again; the files refused; an upload kept under a name of the library's own in a folder that refuses requests, and a
+ * library kept before that secured once (Library_Store::secure_all()); who may call the routes, and that writing needs unfiltered HTML.
  *
  *   bash bin/wp-php.sh bin/verify-libraries.php        (or: wp eval-file bin/verify-libraries.php --user=1)
  *
- * Makes two libraries under uploads/dx-ui/templates and removes them again, on a fatal too. Exit code 1 when a check fails.
+ * Makes four libraries under uploads/dx-ui/templates and removes them again, on a fatal too; the option that says the libraries were
+ * secured is put back as it was. Exit code 1 when a check fails.
  *
  * @package DX_UI
  */
@@ -14,6 +16,7 @@
 use DX_UI\Pages\Block_Library;
 use DX_UI\Pages\Library_Store;
 use DX_UI\Pages\Template;
+use DX_UI\Support\Upload_Paths;
 
 $fail   = 0;
 $pass   = 0;
@@ -28,9 +31,15 @@ $expect = static function ( string $what, bool $ok, string $detail = '' ) use ( 
 };
 $slugs    = array();
 $made_sub = 0; // a subscriber made for the routes' check when the site has none
-$fin      = static function () use ( &$slugs, &$made_sub ): void {
+$secured  = get_option( Library_Store::SECURED_OPTION, null ); // put back as it was
+$fin      = static function () use ( &$slugs, &$made_sub, $secured ): void {
 	foreach ( $slugs as $slug ) {
 		Library_Store::delete( $slug );
+	}
+	if ( $secured === null ) {
+		delete_option( Library_Store::SECURED_OPTION );
+	} else {
+		update_option( Library_Store::SECURED_OPTION, $secured, false );
 	}
 	if ( $made_sub > 0 ) {
 		require_once ABSPATH . 'wp-admin/includes/user.php';
@@ -40,7 +49,7 @@ $fin      = static function () use ( &$slugs, &$made_sub ): void {
 	remove_all_filters( 'dx_ui_template' );
 };
 register_shutdown_function( $fin );
-foreach ( array( 'fixture-pro', 'fixture-pro-2', 'fixture-amr' ) as $old ) {
+foreach ( array( 'fixture-pro', 'fixture-pro-2', 'fixture-amr', 'fixture-guard', 'fixture-legacy' ) as $old ) {
 	if ( Library_Store::get( $old ) !== null ) {
 		Library_Store::delete( $old );
 	}
@@ -171,6 +180,69 @@ $expect( 'a built-in section\'s block is read from the plugin, a stored one\'s f
 remove_filter( 'dx_ui_template', $force_amr );
 Block_Library::forget();
 
+echo "\nAn upload is kept, never run\n";
+$markup_php = "<!-- wp:paragraph --><p>A line of the team's.</p><!-- /wp:paragraph -->\n<?php echo 'DXUI-' . ( 6 * 7 ); ?>\n";
+$shut       = static fn( string $dir ): bool => is_readable( $dir . '/.htaccess' ) && str_contains( (string) file_get_contents( $dir . '/.htaccess' ), 'Require all denied' ) && is_file( $dir . '/index.php' ) && is_file( $dir . '/exports/index.php' ) && is_file( $dir . '/blocks/index.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+$guard      = Library_Store::create( 'Fixture Guard', array( 'twentytwentyfive' ) );
+$gslug      = is_array( $guard ) ? (string) $guard['slug'] : '';
+$gdir       = $gslug !== '' ? Library_Store::dir( $gslug ) : '';
+if ( $gslug !== '' ) {
+	$slugs[] = $gslug;
+}
+$expect( 'a new library\'s folder refuses every request: an .htaccess, and an index.php in it and in its two folders', $gslug === 'fixture-guard' && $shut( $gdir ), is_wp_error( $guard ) ? $guard->get_error_message() : $gslug );
+$php_file = wp_tempnam( 'x.php' );
+file_put_contents( $php_file, $markup_php ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+$kept  = $gslug !== '' ? Library_Store::add_source( $gslug, $php_file, 'x.php' ) : null;
+$kept2 = $gslug !== '' ? Library_Store::add_source( $gslug, $tmp, 'site.php' ) : null;
+unlink( $php_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+$files = is_array( $kept2 ) ? array_column( (array) $kept2['sources'], 'file' ) : array();
+$names = is_array( $kept2 ) ? array_column( (array) $kept2['sources'], 'name' ) : array();
+$on    = $gdir !== '' ? array_map( 'basename', (array) glob( $gdir . '/exports/*' ) ) : array();
+sort( $on );
+$expect( 'block markup sent as x.php is kept as 01-export.html and an export sent as site.php as 02-export.xml: by what each is, the names they came with only in the record', is_array( $kept ) && $files === array( '01-export.html', '02-export.xml' ) && $names === array( 'x.php', 'site.php' ) && $on === array( '01-export.html', '02-export.xml', 'index.php' ), wp_json_encode( array( $files, $names, $on, is_wp_error( $kept ) ? $kept->get_error_message() : '' ) ) );
+$url = $gslug !== '' ? Upload_Paths::url( Library_Store::DIR . '/' . $gslug . '/exports/01-export.html' ) : '';
+$res = $url !== '' ? wp_remote_get( $url, array( 'timeout' => 10, 'sslverify' => false ) ) : new WP_Error( 'none', 'no address' );
+if ( is_wp_error( $res ) || (int) wp_remote_retrieve_response_code( $res ) === 0 ) {
+	echo '  skip  asked for by its address, the export is refused (the site cannot fetch its own uploads here: ' . ( is_wp_error( $res ) ? $res->get_error_message() : 'no answer' ) . ")\n";
+} else {
+	$expect( 'asked for by its address, the export is refused, and nothing in it runs', (int) wp_remote_retrieve_response_code( $res ) === 403 && ! str_contains( (string) wp_remote_retrieve_body( $res ), 'DXUI-42' ), (string) wp_remote_retrieve_response_code( $res ) );
+}
+
+// A library kept before this: its export under the name it came with, its folder open. Made as such by hand.
+$legacy = Library_Store::create( 'Fixture Legacy', array( 'twentytwentyfive' ) );
+$lslug  = is_array( $legacy ) ? (string) $legacy['slug'] : '';
+$ldir   = $lslug !== '' ? Library_Store::dir( $lslug ) : '';
+if ( $lslug !== '' ) {
+	$slugs[] = $lslug;
+	// phpcs:disable WordPress.WP.AlternativeFunctions
+	foreach ( array( '/.htaccess', '/index.php', '/exports/index.php', '/blocks/index.php' ) as $g ) {
+		unlink( $ldir . $g );
+	}
+	file_put_contents( $ldir . '/exports/01-x.php', $markup_php );
+	$meta            = json_decode( (string) file_get_contents( $ldir . '/template.json' ), true );
+	$meta['sources'] = array( // keyed as a hand-edited record may be, not 0, 1, …
+		5 => array( 'file' => '01-x.php', 'name' => 'x.php', 'kind' => 'markup', 'pages' => 1, 'bytes' => strlen( $markup_php ), 'added' => gmdate( 'c' ) ),
+	);
+	file_put_contents( $ldir . '/template.json', wp_json_encode( $meta ) );
+	// phpcs:enable WordPress.WP.AlternativeFunctions
+	Library_Store::reset();
+}
+$admins = get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ids' ) );
+$was    = get_current_user_id();
+delete_option( Library_Store::SECURED_OPTION );
+wp_set_current_user( 0 );
+Library_Store::secure_all();
+$expect( 'the libraries are not secured for a visitor (only on an administrator\'s screen)', $lslug !== '' && is_file( $ldir . '/exports/01-x.php' ) && get_option( Library_Store::SECURED_OPTION, null ) === null );
+wp_set_current_user( $admins !== array() ? (int) $admins[0] : 0 );
+Library_Store::secure_all();
+wp_set_current_user( $was );
+$after = $lslug !== '' ? Library_Store::get( $lslug ) : null;
+$expect( 'on an administrator\'s screen a library kept before is secured once: its export renamed to 01-export.html in the record and on disk, its folder shut, and it is not done again', is_array( $after ) && (string) $after['sources'][0]['file'] === '01-export.html' && array_keys( (array) json_decode( (string) file_get_contents( $ldir . '/template.json' ), true )['sources'] ) === array( 0 ) && ! file_exists( $ldir . '/exports/01-x.php' ) && is_file( $ldir . '/exports/01-export.html' ) && $shut( $ldir ) && get_option( Library_Store::SECURED_OPTION ) === '1', wp_json_encode( array( $after['sources'] ?? null, array_map( 'basename', (array) glob( $ldir . '/exports/*' ) ) ) ) );
+$rebuilt = $lslug !== '' ? Library_Store::build( $lslug ) : null;
+$expect( 'and it is built from the export under its new name', is_array( $rebuilt ) && (int) ( $rebuilt['report']['pages'] ?? 0 ) === 1, is_wp_error( $rebuilt ) ? $rebuilt->get_error_message() : wp_json_encode( $rebuilt['report'] ?? null ) );
+$expect( 'securing again changes nothing', $lslug !== '' && Library_Store::secure( $lslug ) && Library_Store::secure( $gslug ) && (string) Library_Store::get( $lslug )['sources'][0]['file'] === '01-export.html' && array_column( (array) Library_Store::get( $gslug )['sources'], 'file' ) === array( '01-export.html', '02-export.xml' ) );
+$expect( 'a library that is not stored, the built-in template among them, is not secured', Library_Store::secure( 'no-such-library' ) === false && Library_Store::secure( Template::BUILT_IN ) === false && ! file_exists( DX_UI_DIR . Block_Library::DIR . '.htaccess' ) );
+
 echo "\nThe routes\n";
 $admin = get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ids' ) );
 $sub   = get_users( array( 'role' => 'subscriber', 'number' => 1, 'fields' => 'ids' ) );
@@ -199,6 +271,19 @@ if ( $admin !== array() ) {
 	$expect( 'and one, with its layouts and its report', $one['status'] === 200 && count( (array) ( $one['data']['layoutList'] ?? array() ) ) >= 3 && isset( $one['data']['report']['lines'] ), json_encode( $one['status'] ) );
 	$no_file = $call( 'POST', '/libraries', (int) $admin[0], array( 'label' => 'No file', 'theme' => 'twentytwentyfive' ) );
 	$expect( 'a new library without a file is refused, and none is made', $no_file['status'] === 400 && Library_Store::get( 'no-file' ) === null, json_encode( $no_file['status'] ) );
+	// An administrator who may not write unfiltered HTML (a site administrator of a network, or DISALLOW_UNFILTERED_HTML).
+	$no_unfiltered = static fn( array $caps, string $cap ): array => $cap === 'unfiltered_html' ? array( 'do_not_allow' ) : $caps;
+	add_filter( 'map_meta_cap', $no_unfiltered, 10, 2 );
+	$codes = array(
+		'list'   => $call( 'GET', '/libraries', (int) $admin[0] )['status'],
+		'one'    => $call( 'GET', '/libraries/' . $gslug, (int) $admin[0] )['status'],
+		'make'   => $call( 'POST', '/libraries', (int) $admin[0], array( 'label' => 'No file', 'theme' => 'twentytwentyfive' ) )['status'],
+		'add'    => $call( 'POST', '/libraries/' . $gslug . '/sources', (int) $admin[0] )['status'],
+		'build'  => $call( 'POST', '/libraries/' . $gslug . '/build', (int) $admin[0] )['status'],
+		'remove' => $call( 'DELETE', '/libraries/' . $gslug, (int) $admin[0] )['status'],
+	);
+	remove_filter( 'map_meta_cap', $no_unfiltered, 10 );
+	$expect( 'an administrator who may not write unfiltered HTML reads the libraries but makes, adds to, builds or removes none', $codes === array( 'list' => 200, 'one' => 200, 'make' => 403, 'add' => 403, 'build' => 403, 'remove' => 403 ) && Library_Store::get( $gslug ) !== null, wp_json_encode( $codes ) );
 }
 $denied = $sub !== array() ? $call( 'GET', '/libraries', (int) $sub[0] ) : array( 'status' => 0 );
 $expect( 'a subscriber may not read them, let alone make one', $sub !== array() && $denied['status'] === 403 && $call( 'DELETE', '/libraries/fixture-pro', (int) $sub[0] )['status'] === 403 && Library_Store::get( 'fixture-pro' ) !== null, $sub === array() ? 'no subscriber to try with' : json_encode( $denied['status'] ) );

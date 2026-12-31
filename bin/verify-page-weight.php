@@ -64,6 +64,17 @@ $expect( ':where()/:is() need one of their selectors (a rule of another page: `:
 $expect( ':not() asks nothing of the markup', $keeps( '.lead:not(.other-page){x:1}' ) && $keeps( 'p:where(:not(.dxui-not-p)){x:1}' ) );
 $expect( 'pseudo-classes and pseudo-elements say when, not which', $keeps( '.lead:hover::before{x:1}' ) );
 $expect( 'a rule of tags only stays (html, body, *)', $keeps( 'body{margin:0}' ) && $keeps( '*,::before{box-sizing:border-box}' ) );
+// Tailwind writes an arbitrary value or a variant with escaped brackets and parentheses: they are part of the class, not an
+// attribute selector or a group (the trim left out `top-[50%]`, `tracking-[0.18em]` and `data-[state=active]:…` of a page
+// that uses them, and required an attribute `state`).
+$tw     = Page_Css_Trim::tokens( '<div class="top-[50%] tracking-[0.18em] data-[state=active]:shadow-sm [&>span]:line-clamp-1 h-[var(--radix-h)] a" data-state="active" title="t"><span>x</span></div>' );
+$tkeeps = static fn( string $css ): bool => trim( Page_Css_Trim::trim( $css, $tw ) ) !== '';
+$expect( 'an arbitrary value\'s class stays where the markup has it (`.top-\[50\%\]`, `.tracking-\[0\.18em\]`)', $tkeeps( '.top-\[50\%\]{top:50%}' ) && $tkeeps( '.tracking-\[0\.18em\]{letter-spacing:.18em}' ) );
+$expect( '… and goes where it does not (`.top-\[40\%\]`)', ! $tkeeps( '.top-\[40\%\]{top:40%}' ) && ! $tkeeps( '.top-\[50\%\].missing{top:50%}' ) );
+$expect( 'a data variant needs its class and the attribute it reads, not an attribute named in the class', $tkeeps( '.data-\[state\=active\]\:shadow-sm[data-state="active"]{x:1}' ) && ! $tkeeps( '.data-\[state\=open\]\:shadow-sm[data-state="open"]{x:1}' ) );
+$expect( 'an arbitrary variant\'s class stays (`.\[\&\>span\]\:line-clamp-1 > span`)', $tkeeps( '.\[\&\>span\]\:line-clamp-1 > span{overflow:hidden}' ) );
+$expect( 'escaped parentheses are part of the class, inside a group too (`:not(.h-\[var\(--y\)\]) .a`)', $tkeeps( '.h-\[var\(--radix-h\)\]{height:var(--radix-h)}' ) && $tkeeps( '.x:not(.h-\[var\(--y\)\]) , .a:not(.h-\[var\(--y\)\]){x:1}' ) && ! $tkeeps( ':where(.h-\[var\(--y\)\]) .a{x:1}' ) );
+$expect( 'an attribute selector still needs its attribute, also with a bracket in its quoted value', $tkeeps( '.a[title="a]b"]{x:1}' ) && ! $tkeeps( '.a[data-missing="a]b"]{x:1}' ) && ! $tkeeps( '.a[data-missing]{x:1}' ) );
 $out = Page_Css_Trim::trim( '@media (max-width:767px){.other-page{x:1}}@media (max-width:767px){.lead{x:2}}@keyframes fadeInUp{from{opacity:0}to{opacity:1}}@supports (display:grid){.gone{x:1}}', $tokens );
 $expect( 'an @media left empty goes, one with a rule stays, @keyframes stay whole', ! str_contains( $out, 'other-page' ) && str_contains( $out, '@media (max-width:767px){.lead{x:2}}' ) && str_contains( $out, '@keyframes fadeInUp{from{opacity:0}to{opacity:1}}' ) && ! str_contains( $out, '@supports' ), $out );
 $out = Page_Css_Trim::trim( '.lead{content:"a{b}c"}/* .x{} */.gone{y:1}', $tokens );

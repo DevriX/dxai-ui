@@ -62,6 +62,52 @@ jobs:
       - name: The page runtime reveals nothing that is already on screen
         run: DXUI_PHP="$(command -v php)" node bin/verify-reveal.cjs
 
+      # A Claude Design form in steps moves on when it is submitted (Continue a submit button), and the page is not sent.
+      - name: The page runtime moves a form in steps on its submit
+        run: DXUI_PHP="$(command -v php)" node bin/verify-dc-form-steps.cjs
+
+      # A progress bar's aria-valuenow, a choice's aria-checked and a label follow the state they come from.
+      - name: The page runtime sets the attributes that change with a state
+        run: DXUI_PHP="$(command -v php)" node bin/verify-dc-attr-maps.cjs
+
+      # A box under a fixed header is as high as the header, at every width and as it grows: a size the design measures is followed.
+      - name: The page runtime follows a size the design measures
+        run: DXUI_PHP="$(command -v php)" node bin/verify-dc-measure.cjs
+
+      # A counter counts to the number the design wrote, with its prefix, decimals and separator, on every frame.
+      - name: The page runtime counts a number as the design wrote it
+        run: DXUI_PHP="$(command -v php)" node bin/verify-countup-runtime.cjs
+
+      # The plugin's style sheets go into a page without their comments and spaces, and mean to a browser what their files mean.
+      - name: The plugin's sheets made compact read as their files do
+        run: DXUI_PHP="$(command -v php)" node bin/verify-css-minify.cjs
+
+      # A design's rules for its root's children reach its sections in the template's <main> and in the editor, as in the design.
+      - name: A design's rules for its root's children reach the page's sections
+        run: DXUI_PHP="$(command -v php)" node bin/verify-root-children.cjs
+
+      # Tabs whose panel shows the item a state picks from a list: the panel follows the tab pressed, however the pick is written.
+      - name: The page runtime shows the item a tab picks
+        run: DXUI_PHP="$(command -v php)" node bin/verify-picked-item.cjs
+
+      # The end of an import says when its checks found a problem, and lists them open above its buttons (no browser, no site).
+      - name: The import result shows what the import checks found
+        run: node bin/verify-import-summary.mjs
+
+      # "Build my site" saves once a press, and saves nothing when the pages it makes cannot be kept as drafts to be seen first.
+      - name: Build my site saves once, and only with its pages held
+        run: node bin/verify-quick-build.mjs
+
+      # The admin for a keyboard and a screen reader: file pickers reachable, fields named, the tabs links, the focus and the
+      # browser's title following the screen (no browser, no site).
+      - name: The admin screens work from the keyboard and name what they show
+        run: node bin/verify-admin-a11y.mjs
+
+      # The words the admin shows: no "(s)" where _n() chooses, no developer tool named to a person, labels and sizes in their
+      # language, a design's source and build time in words (no browser, no site).
+      - name: The admin's words are a person's, in their language
+        run: node bin/verify-admin-wording.mjs
+
       # The ZIP a tag would release, made from what git carries: a file the plugin needs that git does not have fails here,
       # on the push, not on the tag (v0.4.0-beta.34 shipped without the icon runtime, ignored by a `vendor/` rule).
       - name: The release ZIP builds

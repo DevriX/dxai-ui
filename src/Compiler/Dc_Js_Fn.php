@@ -18,9 +18,9 @@ namespace DX_UI\Compiler;
 final class Dc_Js_Fn {
 
 	/**
-	 * @param array<int, array{name: string, default: mixed, rest: bool, pattern: mixed}> $params
-	 * @param array<mixed>                                                               $body
-	 * @param array<string, mixed>                                                       $env
+	 * @param array<int, array{target: array<string, mixed>, default: mixed, rest: bool}> $params
+	 * @param array<mixed>                                                                $body
+	 * @param array<string, mixed>                                                        $env
 	 */
 	public function __construct(
 		public readonly array $params,

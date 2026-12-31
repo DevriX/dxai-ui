@@ -159,6 +159,11 @@ wp_update_post(
 echo "Pages from the Home's sections (Team_Pages)\n";
 $shell = new ReflectionMethod( Team_Pages::class, 'shell' );
 $shell->setAccessible( true );
+// A run makes its pages as drafts and gives them their status when it is done (settle()), for the pages it made (drafts).
+$settle = new ReflectionMethod( Team_Pages::class, 'settle' );
+$settle->setAccessible( true );
+$drafts = new ReflectionProperty( Team_Pages::class, 'drafts' );
+$drafts->setAccessible( true );
 Site_Review::hold();
 $item  = array(
 	'type'  => 'about',
@@ -173,6 +178,9 @@ if ( is_int( $about ) ) {
 	$mine( $about, $home );
 	$expect( '…whose slug is not the one a page of the site\'s own holds', get_post_field( 'post_name', $about ) !== 'review-taken-' . $run && str_starts_with( (string) get_post_field( 'post_name', $about ), 'review-taken-' . $run ), (string) get_post_field( 'post_name', $about ) );
 	$held_link = (string) get_permalink( $about );
+	$drafts->setValue( null, array( $about => true ) );
+	$settle->invoke( null, $home );
+	$expect( '…and stays one when the run is done, for the person to choose', get_post_status( $about ) === 'draft' && get_post_meta( $about, Team_Pages::PENDING, true ) === '' );
 }
 Site_Review::release();
 $item2 = array(
@@ -183,10 +191,14 @@ $item2 = array(
 	'path'  => '/contact-' . $run . '/',
 );
 $contact = $shell->invoke( null, $home, $item2, array( $item2 ) );
-$expect( 'without a hold it is published, as before', is_int( $contact ) && get_post_status( $contact ) === 'publish' );
+$expect( 'without a hold it is a draft while the run writes it, out of sight', is_int( $contact ) && get_post_status( $contact ) === 'draft' && get_post_meta( $contact, Team_Pages::PENDING, true ) === '1' );
 if ( is_int( $contact ) ) {
 	$mine( $contact, $home );
+	$drafts->setValue( null, array( $contact => true ) );
+	$settle->invoke( null, $home );
 }
+$expect( '…and published when the run is done, as before, dated then', is_int( $contact ) && get_post_status( $contact ) === 'publish' && get_post_meta( $contact, Team_Pages::PENDING, true ) === '' && get_post_field( 'post_date_gmt', $contact ) !== '0000-00-00 00:00:00' );
+$drafts->setValue( null, array() );
 
 echo "The review\n";
 Site_Review::hold();

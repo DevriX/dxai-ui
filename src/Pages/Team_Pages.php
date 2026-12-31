@@ -33,6 +33,13 @@ final class Team_Pages {
 	public const HASH = '_dx_ui_team_hash';
 
 	/**
+	 * On a page a run made and has not finished with: until the run ends the page is a draft, written and given its words out of
+	 * sight, and then it becomes what a new page is (`dx_ui_new_page_status`, settle()). A run that stopped leaves it so; the next
+	 * run finishes it (unfinished()).
+	 */
+	public const PENDING = '_dx_ui_team_pending';
+
+	/**
 	 * The key every page of an import has (archive#slug). A page made here has one too, "team#<home>#<kind>|<slug>", so that
 	 * an import of another design with the same address (/contact-us) is told it is not free to take.
 	 */
@@ -58,6 +65,9 @@ final class Team_Pages {
 
 	/** Whether the run in progress lays its pages out as the network's (network_wanted()). */
 	private static bool $network = false;
+
+	/** @var array<int, true> The drafts the run in progress made or finishes: they link as the pages they will be (draft_link()). */
+	private static array $drafts = array();
 
 	/** The roles a site says the same way on every page: their words stay the Home's when a page's own are written. */
 	public const KEEP_ROLES = array( 'reviews', 'form', 'trust', 'cta' );
@@ -524,6 +534,41 @@ final class Team_Pages {
 	 * @return array{pages:array<int, array<string, mixed>>, kept:array<int, array<string, mixed>>, log:array<int, string>, menu:array{pages:int, links:int}, chrome:int, ai:array<string, mixed>, report:array<int, array<string, mixed>>, run:array<string, mixed>}|\WP_Error
 	 */
 	public static function build( int $home, array $wanted, bool $force = false, array $options = array() ) {
+		self::$drafts = array();
+		add_filter( 'page_link', array( self::class, 'draft_link' ), 10, 3 );
+		try {
+			return self::make( $home, $wanted, $force, $options );
+		} finally {
+			remove_filter( 'page_link', array( self::class, 'draft_link' ), 10 );
+			self::$drafts = array();
+		}
+	}
+
+	/**
+	 * While a run holds its new pages as drafts, WordPress links a draft as `?page_id=N`: the cards that list the pages, the look-up of
+	 * a page's old page by its address (Network\Page_Copies) and what an AI is told get the address the page will have once it is out
+	 * (WordPress's own sample link; its slug was reserved when it was made, shell()).
+	 */
+	public static function draft_link( string $link, int $id, bool $sample = false ): string {
+		if ( $sample || ! isset( self::$drafts[ $id ] ) ) {
+			return $link;
+		}
+		$post = get_post( $id );
+		if ( ! $post instanceof \WP_Post || $post->post_status !== 'draft' || $post->post_name === '' ) {
+			return $link;
+		}
+
+		return get_page_link( $post, false, true );
+	}
+
+	/**
+	 * build(), with the run's drafts linked as the pages they will be.
+	 *
+	 * @param array<int, array<string, mixed>> $wanted
+	 * @param array{ai?:bool, mode?:string, cap?:int, library?:string, recipe?:string, words?:string} $options
+	 * @return array{pages:array<int, array<string, mixed>>, kept:array<int, array<string, mixed>>, log:array<int, string>, menu:array{pages:int, links:int}, chrome:int, ai:array<string, mixed>, report:array<int, array<string, mixed>>, run:array<string, mixed>}|\WP_Error
+	 */
+	private static function make( int $home, array $wanted, bool $force, array $options ) {
 		if ( $home < 1 || ! \DX_UI\Structures\Design_Attach::is_design( $home ) ) {
 			return new \WP_Error( 'dx_ui_team_design', __( 'That is not an imported design.', 'dx-ui' ), array( 'status' => 404 ) );
 		}
@@ -566,6 +611,15 @@ final class Team_Pages {
 				$ids[ $key ] = $id;
 				continue;
 			}
+			if ( $id > 0 && self::unfinished( $id ) ) {
+				// A run made the page and stopped before it was done: this one finishes it, and gives it back as a page it made
+				// (put back as it was, it would be an empty page).
+				$created[] = $id;
+				if ( get_post_status( $id ) === 'draft' ) {
+					update_post_meta( $id, self::PENDING, '1' );
+					self::$drafts[ $id ] = true;
+				}
+			}
 			if ( $id < 1 && isset( $item['path'] ) ) {
 				// The address is a page this design did not make (an import's, a person's): it stays as it is, and the cards that list pages open it.
 				$other = self::page_at( (string) $item['path'] );
@@ -601,6 +655,8 @@ final class Team_Pages {
 			$ids[ $key ] = (int) $id;
 			$pend[]      = $item;
 		}
+		// The pages are there, out of sight: a run that stops from here on can be given back.
+		Team_Run::finish( $home, $before, $created );
 		// A page that was not made has no address to list: it is not in the cards of the others.
 		$items = array_values( array_filter( $items, static fn( $i ) => isset( $ids[ $i['type'] . '|' . $i['slug'] ] ) ) );
 
@@ -632,49 +688,91 @@ final class Team_Pages {
 			}
 		}
 
-		$done = array();
-		foreach ( $pend as $item ) {
-			$key    = $item['type'] . '|' . $item['slug'];
-			$id     = $ids[ $key ];
-			$lay    = self::laid_out( $item, $key, $seed, $roles, $vary, $links, $mode );
-			$recipe = $lay['recipe'];
-			$siblings  = $lay['siblings'];
-			$page_vary = $lay['vary'];
-			$plan      = null;
-			if ( $ai['engine'] !== null ) {
-				$res = Page_Planner::run( $ai['engine'], self::planning_context( $library, $roles, $item, (array) $recipe['roles'], $page_vary ), $ai['budget'] );
-				if ( $res['plan'] !== null ) {
-					$plan = $res['plan'];
-					++$ai['accepted'];
-					$log[] = sprintf( '%s: the AI planned the sections%s', $item['title'], $plan['why'] !== '' ? ' (' . $plan['why'] . ')' : '' );
-				} else {
-					++$ai[ $res['requested'] ? 'rejected' : 'skipped' ];
-					$log[] = sprintf( '%s: the AI plan was not used (%s) — the usual plan', $item['title'], $res['reason'] );
+		// Every page is composed and checked before one is written. A page that would not parse back to the same blocks is not
+		// made: the empty page made for it goes, a page made before is left as it was, and no other page lists it; the others are
+		// composed again without it, each with the plan it had (an AI is asked once a page).
+		$plans = array();
+		$ready = array();
+		for ( $tries = count( $pend ); $tries >= 0; --$tries ) {
+			$ready  = array();
+			$broken = array();
+			foreach ( $pend as $item ) {
+				// The run is alive: an AI may be asked next, and no other request takes the design over meanwhile.
+				Team_Run::beat( $home );
+				$key       = $item['type'] . '|' . $item['slug'];
+				$id        = $ids[ $key ];
+				$lay       = self::laid_out( $item, $key, $seed, $roles, $vary, $links, $mode );
+				$recipe    = $lay['recipe'];
+				$page_vary = $lay['vary'];
+				if ( ! array_key_exists( $key, $plans ) ) {
+					$plans[ $key ] = null;
+					if ( $ai['engine'] !== null ) {
+						$res = Page_Planner::run( $ai['engine'], self::planning_context( $library, $roles, $item, (array) $recipe['roles'], $page_vary ), $ai['budget'] );
+						if ( $res['plan'] !== null ) {
+							$plans[ $key ] = $res['plan'];
+							++$ai['accepted'];
+							$log[] = sprintf( '%s: the AI planned the sections%s', $item['title'], $plans[ $key ]['why'] !== '' ? ' (' . $plans[ $key ]['why'] . ')' : '' );
+						} else {
+							++$ai[ $res['requested'] ? 'rejected' : 'skipped' ];
+							$log[] = sprintf( '%s: the AI plan was not used (%s) — the usual plan', $item['title'], $res['reason'] );
+						}
+						update_post_meta( $id, self::AI_META, wp_json_encode( array( 'plan' => $plans[ $key ] !== null ? 'ai' : 'usual', 'why' => $plans[ $key ]['why'] ?? '', 'reason' => $res['reason'] ) ) );
+					} else {
+						delete_post_meta( $id, self::AI_META );
+					}
 				}
-				update_post_meta( $id, self::AI_META, wp_json_encode( array( 'plan' => $plan !== null ? 'ai' : 'usual', 'why' => $plan['why'] ?? '', 'reason' => $res['reason'] ) ) );
-			} else {
-				delete_post_meta( $id, self::AI_META );
+				$plan = $plans[ $key ];
+				if ( $plan !== null ) {
+					$page_vary['plan'] = $plan;
+				}
+				$built  = self::compose( $library, $roles, $recipe['roles'], $item, $lay['siblings'], $lay['seed'], $page_vary );
+				$markup = self::page_markup( $home, $built['sections'] );
+				if ( is_wp_error( $markup ) ) {
+					$broken[ $key ] = array(
+						'item' => $item,
+						'why'  => $markup->get_error_message(),
+					);
+					continue;
+				}
+				$ready[] = array(
+					'item'   => $item,
+					'id'     => $id,
+					'recipe' => $recipe,
+					'plan'   => $plan,
+					'built'  => $built,
+					'markup' => $markup,
+				);
 			}
-			if ( $plan !== null ) {
-				$page_vary['plan'] = $plan;
+			if ( $broken === array() ) {
+				break;
 			}
-			$built  = self::compose( $library, $roles, $recipe['roles'], $item, $siblings, $lay['seed'], $page_vary );
-			$wrote = self::write( $id, $home, $built['sections'] );
-			if ( is_wp_error( $wrote ) ) {
-				$log[] = sprintf( '%s: the page did not round-trip (%s) — not written', $item['title'], $wrote->get_error_message() );
-				continue;
+			foreach ( $broken as $key => $page ) {
+				$id   = $ids[ $key ];
+				$mine = in_array( $id, $created, true );
+				$log[] = sprintf( '%s: the page did not parse back to the same blocks (%s) — %s', $page['item']['title'], $page['why'], $mine ? 'not made' : 'left as it was' );
+				$kept[] = array(
+					'id'    => $mine ? 0 : $id,
+					'title' => $page['item']['title'],
+					'why'   => 'failed',
+				);
+				if ( $mine ) {
+					wp_delete_post( $id, true );
+					$created = array_values( array_diff( $created, array( $id ) ) );
+					unset( $links[ $key ] );
+				}
 			}
+			$pend = array_values( array_filter( $pend, static fn( $i ) => ! isset( $broken[ $i['type'] . '|' . $i['slug'] ] ) ) );
+		}
+
+		$done = array();
+		foreach ( $ready as $page ) {
+			$item   = $page['item'];
+			$id     = $page['id'];
+			$recipe = $page['recipe'];
+			$plan   = $page['plan'];
+			$built  = $page['built'];
+			self::write( $id, $home, $page['markup'] );
 			update_post_meta( $id, self::OPS_META, wp_json_encode( $built['ops'] ) );
-			// The page's own words, asked for (`words` => `write`): no section says the Home's words on a page about something else.
-			$wrote_words = null;
-			if ( ( $options['words'] ?? '' ) === 'write' ) {
-				$wrote_words = \DX_UI\Network\Page_Copies::write_own_words( $id, self::KEEP_ROLES );
-				// The plugin wrote them: the page is not one a person edited.
-				update_post_meta( $id, self::HASH, md5( (string) get_post_field( 'post_content', $id ) ) );
-				$log[] = $item['title'] . ': ' . ( $wrote_words['words'] === 'ai'
-					? sprintf( 'words written by %s', $wrote_words['engine'] )
-					: sprintf( '%d lines left to write (the Home\'s words are their hints)%s', $wrote_words['places'], $wrote_words['error'] !== '' ? ' — ' . $wrote_words['error'] : '' ) );
-			}
 			// How the page was arranged, so that it is made the same way again; nothing is kept for the usual arrangement or an AI's plan.
 			$arr = self::arrangement( $item, $built['places'] );
 			if ( $plan === null && ( $arr['shuffle'] > 0 || $arr['recipe'] > 0 || $arr['locks'] !== array() || ! empty( $arr['roles'] ) ) ) {
@@ -691,12 +789,35 @@ final class Team_Pages {
 				'planned' => $plan !== null ? 'ai' : 'usual',
 				'strip'   => $built['places'],
 				'sections' => count( $built['sections'] ),
-				'words'   => $wrote_words['words'] ?? '',
-				'places'  => $wrote_words['places'] ?? 0,
+				'words'   => '',
+				'places'  => 0,
 				'edit'    => (string) get_edit_post_link( $id, 'raw' ),
 				'view'    => (string) get_permalink( $id ),
 			);
 		}
+		// Every page is written: a run that stops from here on gives them back as they are now.
+		Team_Run::finish( $home, $before, $created );
+
+		// Each page's own words, asked for (`words` => `write`), once every page is written (an AI is asked once a page, and writing
+		// waits for none): no section says the Home's words on a page about something else.
+		if ( ( $options['words'] ?? '' ) === 'write' ) {
+			foreach ( $done as $n => $page ) {
+				Team_Run::beat( $home );
+				$wrote_words = \DX_UI\Network\Page_Copies::write_own_words( $page['id'], self::KEEP_ROLES );
+				// The plugin wrote them: the page is not one a person edited.
+				update_post_meta( $page['id'], self::HASH, md5( (string) get_post_field( 'post_content', $page['id'] ) ) );
+				$done[ $n ]['words']  = $wrote_words['words'];
+				$done[ $n ]['places'] = $wrote_words['places'];
+				$log[] = $page['title'] . ': ' . ( $wrote_words['words'] === 'ai'
+					? sprintf( 'words written by %s', $wrote_words['engine'] )
+					: sprintf( '%d lines left to write (the Home\'s words are their hints)%s', $wrote_words['places'], $wrote_words['error'] !== '' ? ' — ' . $wrote_words['error'] : '' ) );
+				// … and kept page by page, so a run that stops while an AI writes gives back what it wrote.
+				Team_Run::finish( $home, $before, $created );
+			}
+		}
+
+		// Every page is whole: the drafts become what a new page is, all at once, so no page is out with a card to one that is not.
+		self::settle( $home );
 
 		// The pages are in the design's menu: its header and footer links lead to them.
 		$menu = Team_Menu::link( $home );
@@ -1982,11 +2103,75 @@ final class Team_Pages {
 		return $out;
 	}
 
-	/** Whether a person edited the page after this wrote it. */
+	/** Whether a person edited the page after this wrote it. A page a run did not finish is not edited: it is finished (unfinished()). */
 	private static function edited( int $id ): bool {
+		if ( self::unfinished( $id ) ) {
+			return false;
+		}
 		$hash = (string) get_post_meta( $id, self::HASH, true );
 
 		return $hash === '' || md5( (string) get_post_field( 'post_content', $id ) ) !== $hash;
+	}
+
+	/**
+	 * Whether a run made the page and stopped before it was done (its request was ended: a time limit, the server's): a page still
+	 * empty that nothing was written to — as a run before this one left it, published — or a draft still waiting for its run, as
+	 * written (PENDING). A page a person emptied or wrote in is not: what this wrote has its hash, and the person's page differs.
+	 */
+	private static function unfinished( int $id ): bool {
+		$hash    = (string) get_post_meta( $id, self::HASH, true );
+		$content = (string) get_post_field( 'post_content', $id );
+		if ( $hash === '' ) {
+			return $content === '';
+		}
+
+		return (string) get_post_meta( $id, self::PENDING, true ) !== '' && md5( $content ) === $hash;
+	}
+
+	/**
+	 * The run is done with its pages: every draft it made, or finished, becomes what a new page is — published, or what
+	 * `dx_ui_new_page_status` says (a draft while a person reviews the site, Network\Site_Review) — dated now, as WordPress dates a
+	 * draft it publishes. Only the status changes: the content is the design's markup as written (wp_update_post() would run KSES),
+	 * and no revision is kept of it, as none is of a page this writes.
+	 */
+	private static function settle( int $home ): void {
+		global $wpdb;
+		/** This filter is documented in src/Structures/Site_From_Menu.php */
+		$status = (string) apply_filters( 'dx_ui_new_page_status', 'publish', $home );
+		$revise = has_action( 'wp_after_insert_post', 'wp_save_post_revision_on_insert' );
+		if ( false !== $revise ) {
+			remove_action( 'wp_after_insert_post', 'wp_save_post_revision_on_insert', $revise );
+		}
+		try {
+			foreach ( array_keys( self::$drafts ) as $id ) {
+				$post = get_post( $id );
+				if ( ! $post instanceof \WP_Post || $post->post_status !== 'draft' ) {
+					continue;
+				}
+				if ( $status !== 'draft' ) {
+					$now = current_time( 'mysql' );
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the date only, past KSES (see above).
+					$wpdb->update( $wpdb->posts, array( 'post_date' => $now, 'post_date_gmt' => get_gmt_from_date( $now ) ), array( 'ID' => $id ) );
+					clean_post_cache( $id );
+					if ( $status === 'publish' ) {
+						wp_publish_post( $id );
+					} else {
+						// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the status only, past KSES (see above).
+						$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ) );
+						clean_post_cache( $id );
+						$post = get_post( $id );
+						if ( $post instanceof \WP_Post ) {
+							wp_transition_post_status( $status, 'draft', $post );
+						}
+					}
+				}
+				delete_post_meta( $id, self::PENDING );
+			}
+		} finally {
+			if ( false !== $revise ) {
+				add_action( 'wp_after_insert_post', 'wp_save_post_revision_on_insert', $revise, 3 );
+			}
+		}
 	}
 
 	/**
@@ -2026,13 +2211,17 @@ final class Team_Pages {
 				}
 			}
 		}
-		$id = wp_insert_post(
+		// A draft until the run is done (settle()): a run that stops leaves nothing empty out. WordPress gives a draft the slug it
+		// asks for, taken or not, so it asks for the one it will have once it is out: the address its links carry is the one it gets.
+		$name = (string) ( $item['name'] ?? $item['slug'] );
+		$slug = sanitize_title( $name );
+		$slug = $slug !== '' ? $slug : sanitize_title( (string) $item['title'] );
+		$id   = wp_insert_post(
 			array(
 				'post_type'    => 'page',
-				/** This filter is documented in src/Structures/Site_From_Menu.php */
-				'post_status'  => (string) apply_filters( 'dx_ui_new_page_status', 'publish', $home ),
+				'post_status'  => 'draft',
 				'post_title'   => wp_slash( $item['title'] ),
-				'post_name'    => (string) ( $item['name'] ?? $item['slug'] ),
+				'post_name'    => $slug !== '' ? wp_unique_post_slug( $slug, 0, 'publish', 'page', $parent ) : $name,
 				'post_parent'  => $parent,
 				'post_content' => '',
 			),
@@ -2044,18 +2233,20 @@ final class Team_Pages {
 		update_post_meta( (int) $id, self::META, $item['type'] . '|' . $item['slug'] );
 		update_post_meta( (int) $id, self::KEY_META, self::page_key( $home, $item['type'], $item['slug'] ) );
 		update_post_meta( (int) $id, Page_Scope::META, $home );
+		update_post_meta( (int) $id, self::PENDING, '1' );
+		self::$drafts[ (int) $id ] = true;
 
 		return (int) $id;
 	}
 
 	/**
-	 * Put the sections on the page, in the Home's frame (Page_Frame), with the Home's scope, styles, scripts and fonts, the way a
-	 * page the importer makes has them.
+	 * The page's markup: its sections in the Home's frame (Page_Frame), the way a page the importer makes has them. An error when
+	 * it does not parse back to the same blocks; then nothing is written (write() puts it on the page).
 	 *
 	 * @param array<int, array<string, mixed>> $sections
-	 * @return true|\WP_Error
+	 * @return string|\WP_Error
 	 */
-	private static function write( int $id, int $home, array $sections ) {
+	private static function page_markup( int $home, array $sections ) {
 		// The Home's header and footer when it keeps them in its own content (a page written as one group, a classic theme):
 		// the page carries its own copy, as a page the importer makes does, so the rules for their blocks are written for it.
 		// A template part or the site's header block is added around the page when it is shown.
@@ -2065,10 +2256,12 @@ final class Team_Pages {
 		// What the Home has fixed over the page (a call bar for phones) is on this page too, after its sections, as on the Home.
 		$sections = array_merge( $sections, Section_Library::floating( $home ) );
 		$markup = Block_Tree::serialize_checked( Page_Frame::build( $home, $embed( $chrome['header'] ) ? $blocks( $chrome['header'] ) : array(), $sections, $embed( $chrome['footer'] ) ? $blocks( $chrome['footer'] ) : array() ) );
-		if ( is_wp_error( $markup ) ) {
-			return $markup;
-		}
-		$markup = trim( $markup );
+
+		return is_wp_error( $markup ) ? $markup : trim( $markup );
+	}
+
+	/** Put the page's markup (page_markup()) on it, with the Home's scope, styles, scripts and fonts. */
+	private static function write( int $id, int $home, string $markup ): void {
 		global $wpdb;
 		// The design's own markup is written as it is: wp_update_post() would run KSES for someone without unfiltered HTML.
 		$wpdb->update( $wpdb->posts, array( 'post_content' => $markup ), array( 'ID' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -2096,7 +2289,5 @@ final class Team_Pages {
 				update_post_meta( $id, $key, $value );
 			}
 		}
-
-		return true;
 	}
 }

@@ -69,6 +69,36 @@ $expect( 'a band with a picture and no words is content too', 'header' !== ( $t[
 $t = $types( $skip . '<main id="main"><header><h2>Our story</h2></header><section><h1>About</h1></section></main>' );
 $expect( 'a <header> inside <main> stays the page\'s (after a skip link too)', ! in_array( 'header', $t, true ), $show( $t ) );
 
+// Where the body is (Source_Compiler::body_of()): a document without a <body> tag starts its body where its head ends, and a
+// `</body>` or `</div>` in a script or a comment does not end the page.
+echo "\nWhere the page's body is\n";
+$doc  = static function ( string $html ) use ( $compiler, $method ): array {
+	return (array) $method->invoke( $compiler, $html, array(), 'T', '/' );
+};
+$row_types = static fn( array $row ): array => array_map( static fn( $s ) => (string) $s['type'], (array) ( $row['structures'] ?? array() ) );
+$bands     = '<section><h1>First band</h1></section><section><h2>Second band</h2></section>' . $footer;
+$whole     = static fn( array $row ): bool => str_contains( (string) $row['gutenberg_markup'], 'Second band' ) && 'footer' === ( $row_types( $row )[3] ?? '' );
+$r         = $doc( '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Acme Plumbing | Home</title><style>.x{color:red}</style></head>' . $header . $bands . '</html>' );
+$expect( 'no <body> tag: the title is not a band, the <header> is the header with its menu', 'header' === ( $row_types( $r )[0] ?? '' ) && count( (array) ( $r['structures'][0]['menu_items'] ?? array() ) ) === 2 && ! str_contains( (string) $r['gutenberg_markup'], 'Acme Plumbing' ), $show( $row_types( $r ) ) );
+$r = $doc( '<!DOCTYPE html><title>Acme | Home</title><base href="/"><link rel="stylesheet" href="a.css">' . $header . $bands );
+$expect( 'no <head> or <body> tag: the title and base open the head, the header is the header', 'header' === ( $row_types( $r )[0] ?? '' ) && $whole( $r ), $show( $row_types( $r ) ) );
+$r = $doc( '<!DOCTYPE html><html><head><title>T</title></head><body>' . $header . $bands );
+$expect( 'a <body> never closed: the header is the header', 'header' === ( $row_types( $r )[0] ?? '' ) && $whole( $r ), $show( $row_types( $r ) ) );
+$r = $doc( '<!DOCTYPE html><html><head><!-- <body class="old"> --><title>T</title></head><body>' . $header . $bands . '</body></html>' );
+$expect( 'a <body> in a comment of the head does not start the body', 'header' === ( $row_types( $r )[0] ?? '' ) && $whole( $r ), $show( $row_types( $r ) ) );
+$r = $doc( '<!DOCTYPE html><html><head><title>T</title></head><body>' . $header . '<!-- old </body> --><section><h1>First band</h1></section><script>document.write("</body>")</script><section><h2>Second band</h2></section>' . $footer . '</body></html>' );
+$expect( 'a </body> in a comment or a script does not end the page', $whole( $r ), $show( $row_types( $r ) ) );
+$script = 'var t = "<div>x</div>"; el.innerHTML = `<p>${t}</p>`;';
+$r      = $doc( '<!DOCTYPE html><html><head><title>T</title></head><body>' . $header . '<section><h1>First band</h1></section><script>' . $script . '</script><section><h2>Second band</h2></section>' . $footer . '</body></html>' );
+$expect( 'other end tags in a script string: every band kept, and the page script is kept as written',$whole( $r ) && str_contains( (string) $r['custom_js'], $script ), $show( $row_types( $r ) ) );
+$r = $doc( '<!DOCTYPE html><html><head><title>T</title></head><body>' . $header . '<section><h1>First band</h1><script>var s = "</span>";</script></section><style>.q::after{content:"</b>"}</style><section><h2>Second band</h2></section>' . $footer . '</body></html>' );
+$expect( 'an end tag in the text of a script or a style is kept (as <\/x>), not dropped', str_contains( (string) $r['hover_css'], 'content:"<\/b>"' ) && str_contains( (string) ( $r['structures'][1]['source_html'] ?? '' ), 'var s = "<\/span>"' ), wp_json_encode( array( $r['hover_css'], $r['structures'][1]['source_html'] ?? '' ) ) );
+$big = str_repeat( 'var x = "</div>" + 1; // </body>' . "\n", 40000 );
+$r   = $doc( '<!DOCTYPE html><html><head><title>T</title><script>' . $big . '</script></head><body>' . $header . '<section><h1>First band</h1></section><script>' . $big . '</script><section><h2>Second band</h2></section>' . $footer . '</body></html>' );
+$expect( 'a page with megabytes of inline script: every band kept', 'header' === ( $row_types( $r )[0] ?? '' ) && $whole( $r ), $show( $row_types( $r ) ) );
+$r = $doc( '<style>.z{top:0}</style>' . $header . $bands );
+$expect( 'markup that is not a whole document is read as it is (its <style> is the page\'s)', 'header' === ( $row_types( $r )[0] ?? '' ) && $whole( $r ) && str_contains( (string) $r['hover_css'], '.z{top:0}' ), $show( $row_types( $r ) ) );
+
 echo "\n{$pass} passed, {$fail} failed\n";
 if ( $fail > 0 ) {
 	exit( 1 );

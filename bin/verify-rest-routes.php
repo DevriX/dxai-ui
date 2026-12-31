@@ -153,12 +153,13 @@ echo "\n1. Who may call what\n";
  * The tiers. 'public': anybody (the namespace index WordPress makes, and the form a visitor submits). 'editor': edit_posts. 'manage':
  * manage_options. Every other route imports, converts or publishes a design's HTML, CSS and JavaScript and asks for manage_options
  * and unfiltered_html (Converter_Controller::publish_permissions()): that is the default, so a route added without being listed
- * here is held to the strictest rule, and this says so.
+ * here is held to the strictest rule, and this says so. Making, adding to, building and removing a team library is such a route: its
+ * upload becomes blocks the site's pages are made of (Libraries_Controller::write_permissions()).
  */
 $tiers = array(
 	'public' => array( 'GET ', 'POST /forms/submit' ),
 	'editor' => array( 'GET /utility-rules' ),
-	'manage' => array( 'GET /settings', 'POST /media-sizes', 'POST /settings', 'POST /settings/test', 'GET /patterns', 'GET /import-info', 'POST /refine-structure', 'GET /forms/entries', 'GET /forms/export', 'GET /design', 'GET /design/(?P<id>\d+)', 'GET /design/(?P<id>\d+)/variation', 'GET /design/(?P<id>\d+)/next', 'GET /libraries', 'POST /libraries', 'GET /libraries/(?P<slug>[a-z0-9-]+)', 'DELETE /libraries/(?P<slug>[a-z0-9-]+)', 'POST /libraries/(?P<slug>[a-z0-9-]+)/sources', 'POST /libraries/(?P<slug>[a-z0-9-]+)/build' ),
+	'manage' => array( 'GET /settings', 'POST /media-sizes', 'POST /settings', 'POST /settings/test', 'GET /patterns', 'GET /import-info', 'POST /refine-structure', 'GET /forms/entries', 'GET /forms/export', 'GET /design', 'GET /design/(?P<id>\d+)', 'GET /design/(?P<id>\d+)/variation', 'GET /design/(?P<id>\d+)/next', 'GET /libraries', 'GET /libraries/(?P<slug>[a-z0-9-]+)' ),
 );
 $tier_of = static function ( string $key ) use ( $tiers ): string {
 	foreach ( $tiers as $tier => $keys ) {

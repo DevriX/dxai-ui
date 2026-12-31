@@ -9,7 +9,7 @@ import './template.css';
  * DX theme (Template_Controller, Base_Theme).
  *
  * A DX site has one structure: the header is Appearance › Menus, the footer is Appearance › Widgets, drawn in the look of the design the
- * site was imported from, on every page. American Restoration draws them on every page; on another theme, only the design's own pages do.
+ * site was imported from, on every page. The team's DX theme draws them on every page; on another theme, only the design's own pages do.
  * DX Base draws them everywhere. Installing it copies it into the themes folder (or lists it from the plugin's own folder where that
  * cannot be written), and switching the site to it is a separate step the person takes: nothing here changes the theme by itself.
  */
@@ -192,7 +192,7 @@ export default function Template() {
 				<div className="dxui-template__offer">
 					<h4>{ __( 'DX Base', 'dx-ui' ) }</h4>
 					<p>
-						{ __( 'A small theme this plugin carries, with the structure of American Restoration: the header from Menus and the footer from Widgets on every page of the site (a page, a post, an archive, the search, the 404 page), in the look of the design. It has no colours, fonts or header of its own: the design’s are the site’s.', 'dx-ui' ) }
+						{ __( 'A small theme this plugin carries, with the structure of the team’s DX theme: the header from Menus and the footer from Widgets on every page of the site (a page, a post, an archive, the search, the 404 page), in the look of the design. It has no colours, fonts or header of its own: the design’s are the site’s.', 'dx-ui' ) }
 					</p>
 					{ ! installed && (
 						<>

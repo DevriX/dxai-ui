@@ -14,6 +14,8 @@
  * The pictures of the plugin's own blocks (a `dx-ui/box` written as an <img>: Five Star's full-width hero, 2400 px on a phone) are
  * named after their attachment (Media\Image_Sizes), so WordPress writes their width, height, srcset and sizes as for an Image block.
  *
+ * The page remembers which attachment each of those pictures is (Image_Sizes::IDS_META), so a view after the first looks none up.
+ *
  * Makes its pictures in the temp folder, its attachments in the media library and a page, and deletes them, also when a check dies
  * half-way. Exit code 1 when a check fails, 77 when this server cannot write WebP.
  *
@@ -270,6 +272,57 @@ add_filter( 'dx_ui_image_sizes', '__return_false' );
 $off = $render( $sized );
 remove_filter( 'dx_ui_image_sizes', '__return_false' );
 $expect( 'nothing when the filter says no', '' !== $img_of( $off, 'hero-shot' ) && ! str_contains( $img_of( $off, 'hero-shot' ), 'wp-image-' ) );
+
+echo "\nThe page remembers which attachment each of its pictures is\n";
+// A new request: what Image_Sizes holds for one is let go, so what the page remembers is all there is.
+$fresh   = static function (): void {
+	foreach ( array( 'ids' => array(), 'page' => 0, 'seen' => array(), 'dirty' => false ) as $name => $value ) {
+		$property = new ReflectionProperty( \DX_UI\Media\Image_Sizes::class, $name );
+		$property->setAccessible( true );
+		$property->setValue( null, $value );
+	}
+};
+$lookups = 0;
+$counter = static function ( $found ) use ( &$lookups ) {
+	++$lookups;
+	return $found;
+};
+add_filter( 'attachment_url_to_postid', $counter );
+$meta  = \DX_UI\Media\Image_Sizes::IDS_META;
+$saved = static fn( $page_id ): array => is_wp_error( $page_id ) ? array() : (array) get_post_meta( (int) $page_id, $meta, true );
+$plain_ids = is_wp_error( $plain ) ? array( 'x' ) : get_post_meta( (int) $plain, $meta, true );
+$fresh();
+delete_post_meta( (int) $sized, $meta );
+$lookups = 0;
+$first   = $render( $sized );
+$ids     = (array) ( $saved( $sized )['ids'] ?? array() );
+$expect( 'a first view looks its pictures up', $lookups >= 2, (string) $lookups );
+$expect( '…and remembers them on the page: the picture and its size, the attachment each is', $id > 0 && ( $ids[ $full ] ?? 0 ) === $id && ( $ids[ $medium ] ?? 0 ) === $id && 2 === count( $ids ), wp_json_encode( $ids ) );
+$expect( '…not a picture of another site', ! isset( $ids['https://example.test/uploads/elsewhere.jpg'] ) );
+$expect( 'a page that is no design\'s remembers nothing', '' === $plain_ids );
+$fresh();
+$lookups = 0;
+$again   = $render( $sized );
+$expect( 'the next view looks nothing up, and its pictures are the same', 0 === $lookups && $again === $first, (string) $lookups );
+// An attachment that is not that picture (deleted, or another site's: a page brought over from one) is looked up again.
+$wrong = $saved( $sized );
+$wrong['ids'][ $full ] = is_wp_error( $scope ) ? 0 : (int) $scope;
+update_post_meta( (int) $sized, $meta, $wrong );
+$fresh();
+$lookups = 0;
+$fixed   = $render( $sized );
+$expect( 'an attachment that is no longer that picture is looked up again, and the page is the same', 1 === $lookups && $fixed === $first && ( $saved( $sized )['ids'][ $full ] ?? 0 ) === $id, $lookups . ' ' . wp_json_encode( $saved( $sized ) ) );
+// A page saved again may hold other pictures: what it remembered was for the page as it was.
+global $wpdb;
+$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '2001-01-01 00:00:00' ), array( 'ID' => (int) $sized ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+clean_post_cache( (int) $sized );
+$fresh();
+$lookups = 0;
+$render( $sized );
+$expect( 'once the page is saved again, its pictures are looked up again', $lookups >= 2, (string) $lookups );
+remove_filter( 'attachment_url_to_postid', $counter );
+$skip = ( new ReflectionClassConstant( \DX_UI\Transfer\Page_Export::class, 'SKIP_META' ) )->getValue();
+$expect( 'a page\'s package does not carry them: another site\'s attachments are others', in_array( $meta, (array) $skip, true ) );
 
 $clean();
 echo "\n{$pass} passed, {$fail} failed\n";

@@ -142,6 +142,19 @@ $save->set_param( 'content', str_replace( 'Hero text', 'Saved hero text', $raw )
 $status = rest_do_request( $save )->get_status();
 clean_post_cache( $design );
 $expect( 'saved from the editor, it is stored unfolded, with the edit and nothing else changed', 200 === $status && get_post_field( 'post_content', $design ) === str_replace( 'Hero text', 'Saved hero text', $content ), (string) $status );
+// A page whose one frame is lifted and nothing else folded: its sections each hold two blocks, so the editor's copy has the frame
+// (dxuiFrame) and no folded wrapper (dxuiWrap). Saved as it opened, it was written as the editor had it: the <main> gone from the page.
+$framed  = $group( 'page-root', $group( 'band band-1', $para( 'One' ) . $para( 'Two' ) ) . $group( 'band band-2', $para( 'Three' ) . $para( 'Four' ) ), '', 'main' ) . "\n";
+$fr_page = (int) wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Wrap fold fixture framed page', 'post_content' => wp_slash( $framed ) ) );
+$made[]  = $fr_page;
+update_post_meta( $fr_page, '_dx_ui_generated_page', '1' );
+$fr_raw = $get( $fr_page, 'edit' );
+$save   = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $fr_page );
+$save->set_param( 'content', $fr_raw );
+$status = rest_do_request( $save )->get_status();
+clean_post_cache( $fr_page );
+$expect( 'a page whose frame alone was lifted opens with it lifted, and saved unchanged is stored as it was, byte for byte', str_contains( $fr_raw, Wrap_Fold::FRAME ) && ! str_contains( $fr_raw, Wrap_Fold::KEY ) && 200 === $status && get_post_field( 'post_content', $fr_page ) === $framed, $status . ' ' . substr( (string) get_post_field( 'post_content', $fr_page ), 0, 160 ) );
+
 add_filter( 'dx_ui_fold_wrappers', '__return_false' );
 $expect( 'a site that turns it off opens a design\'s page as it is stored', $get( $design, 'edit' ) === get_post_field( 'post_content', $design ) );
 remove_all_filters( 'dx_ui_fold_wrappers' );

@@ -26,9 +26,11 @@
  * Chrome_Choice): each design's pages carry its own header and footer as
  * template parts, the site's menus and widgets are not touched — the run
  * checks that they were not — and every page is measured against its own
- * design. The stages that look at a page still run for each design right
- * after its own import, because the brand (the global-styles palette) is
- * the last import's on a block theme.
+ * design. The stages that look at a page run for each design right after
+ * its own import. A design imported with the header and footer kept is not
+ * the site's brand where the site has one (Design_Theme_Json::claim()), so
+ * its pages are measured as such a page is drawn: in its design's colours
+ * from its own stylesheet.
  *
  * Then the chrome stage re-imports ONE archive (--chrome-zip; the last
  * `--zip` that is not a repo fixture by default) with the header and footer

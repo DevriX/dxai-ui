@@ -100,6 +100,8 @@ $home_id = (int) wp_insert_post(
 	)
 );
 register_shutdown_function( static fn() => wp_delete_post( $home_id, true ) );
+// The words stay the old page's: no AI is asked to write them (on a site with a key it would be, and the frame is what is checked).
+add_filter( 'dx_ui_crawl_words', '__return_false' );
 $body = new ReflectionMethod( DX_UI\Structures\Site_From_Menu::class, 'compose_body' );
 $body->setAccessible( true );
 $summary = array();

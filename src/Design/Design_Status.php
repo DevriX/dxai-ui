@@ -15,10 +15,12 @@ use DX_UI\Content\Content_Types;
 use DX_UI\Pages\Menu_Pages;
 use DX_UI\Pages\Team_Pages;
 use DX_UI\Structures\Page_Scope;
+use DX_UI\Structures\Structure_Repository;
 use DX_UI\Theme\Theme_Binding;
 use DX_UI\Theme\Theme_Fonts;
 use DX_UI\Theme\Theme_Palette;
 use DX_UI\Transfer\Transfer_Admin;
+use DX_UI\Verification\Import_Audit;
 
 /**
  * The status is read, never stored: each fact comes from the record that owns it (the native pass, the theme binding, the
@@ -37,10 +39,10 @@ final class Design_Status {
 	public const EXPORTED_META = '_dx_ui_exported_at';
 
 	/** The keys of()'s answer always has, so a screen can rely on them. */
-	public const KEYS = array( 'document', 'source', 'archive', 'imported_at', 'built_with', 'sections', 'native', 'colours', 'palette', 'fonts', 'fonts_managed', 'states', 'interactivity', 'exported_at', 'pages', 'team_pages', 'site_pages', 'home', 'edit', 'export' );
+	public const KEYS = array( 'document', 'source', 'archive', 'imported_at', 'built_with', 'sections', 'native', 'colours', 'palette', 'fonts', 'fonts_managed', 'states', 'interactivity', 'exported_at', 'pages', 'team_pages', 'site_pages', 'checked_pages', 'check_pages', 'check_findings', 'home', 'edit', 'export' );
 
 	/** The suggestions next() can make, in the order they are made. */
-	public const NEXT = array( 'document', 'native', 'colours', 'fonts', 'menu-pages', 'export' );
+	public const NEXT = array( 'checks', 'document', 'native', 'colours', 'fonts', 'menu-pages', 'export' );
 
 	/**
 	 * Where a design is.
@@ -51,7 +53,7 @@ final class Design_Status {
 	 */
 	public static function of( int $home, bool $items = false ): array {
 		$doc    = Document_Store::load( $home );
-		$pages  = self::pages( $home );
+		$pages  = self::pages( $home, $items );
 		$source = $doc !== null && is_array( $doc->get( 'source' ) ) ? $doc->get( 'source' ) : array();
 		$built  = $doc !== null && is_array( $doc->get( 'built' ) ) ? $doc->get( 'built' ) : array();
 		$states = 0;
@@ -61,6 +63,7 @@ final class Design_Status {
 			}
 		}
 		$exported = (int) get_post_meta( $home, self::EXPORTED_META, true );
+		$checked  = array_values( array_filter( array_map( static fn( array $p ) => $p['checks'], $pages ) ) );
 		$out      = array(
 			'document'      => $doc !== null,
 			'source'        => (string) ( $source['kind'] ?? '' ),
@@ -79,22 +82,29 @@ final class Design_Status {
 			'pages'         => count( $pages ),
 			'team_pages'    => count( array_filter( $pages, static fn( array $p ): bool => $p['kind'] === 'team' ) ),
 			'site_pages'    => count( array_filter( $pages, static fn( array $p ): bool => $p['kind'] === 'site' ) ),
+			// What the import checks found (checks()): the pages they checked, those with something to fix, and how many problems.
+			'checked_pages' => count( $checked ),
+			'check_pages'   => count( array_filter( $checked, static fn( array $c ): bool => $c['found'] > 0 ) ),
+			'check_findings' => array_sum( array_column( $checked, 'found' ) ),
 			'home'          => (string) get_permalink( $home ),
 			'edit'          => (string) get_edit_post_link( $home, 'raw' ),
 			'export'        => Transfer_Admin::allowed() ? Transfer_Admin::export_url( $home ) : '',
 		);
 		if ( $items ) {
 			$out['items']       = $pages;
-			$out['conversions'] = self::conversions( $home );
+			$out['conversions']    = self::conversions( $home );
+			$out['snapshots_kept'] = Structure_Repository::snapshots_kept( $home );
 		}
 
 		return $out;
 	}
 
 	/**
-	 * The conversion snapshots of a design's Home, newest first: every import keeps one (Structure_Repository::save_conversion()).
+	 * The conversion snapshots of a design's Home, newest first: every import keeps one, and the newest
+	 * Structure_Repository::SNAPSHOTS_KEPT are kept (Structure_Repository::save_conversion()). A restore keeps one too, and
+	 * `restored_from` names the snapshot it wrote the Home from (0 for an import), with that one's date while it is still kept.
 	 *
-	 * @return array<int, array{id:int, title:string, date:string}>
+	 * @return array<int, array{id:int, title:string, date:string, restored_from:int, restored_date:string}>
 	 */
 	public static function conversions( int $home ): array {
 		$out = array();
@@ -109,11 +119,16 @@ final class Design_Status {
 				'meta_value'     => (string) $home, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 			)
 		) as $post ) {
-			$date  = get_post_time( 'c', true, $post );
-			$out[] = array(
-				'id'    => (int) $post->ID,
-				'title' => html_entity_decode( get_the_title( $post ), ENT_QUOTES, 'UTF-8' ),
-				'date'  => is_string( $date ) ? $date : '',
+			$date   = get_post_time( 'c', true, $post );
+			$from   = (int) get_post_meta( $post->ID, '_dx_ui_restored_from', true );
+			$source = $from > 0 ? get_post( $from ) : null;
+			$when   = $source instanceof \WP_Post && $source->post_type === Content_Types::CONVERSION ? get_post_time( 'c', true, $source ) : '';
+			$out[]  = array(
+				'id'            => (int) $post->ID,
+				'title'         => html_entity_decode( get_the_title( $post ), ENT_QUOTES, 'UTF-8' ),
+				'date'          => is_string( $date ) ? $date : '',
+				'restored_from' => $from,
+				'restored_date' => is_string( $when ) ? $when : '',
 			);
 		}
 
@@ -123,9 +138,10 @@ final class Design_Status {
 	/**
 	 * What to do next with a design, at most three things, each saying where: nothing when the design is where it can be.
 	 *
-	 * The rules, in order: a design with no document gets one (the report and the pages from the menu read it); blocks the
-	 * theme has its own for become them; a theme with a palette gives the design its colours; a theme that manages the fonts
-	 * gives the design its fonts; a header that names pages gets them made; and a design that is ready goes to the live site.
+	 * The rules, in order: what the import checks found on a page is fixed (checks()); a design with no document gets one (the
+	 * report and the pages from the menu read it); blocks the theme has its own for become them; a theme with a palette gives the
+	 * design its colours; a theme that manages the fonts gives the design its fonts; a header that names pages gets them made;
+	 * and a design that is ready goes to the live site.
 	 * A suggestion is made only where the thing is not done and can be done here (a theme without a palette is never asked
 	 * to give its colours).
 	 *
@@ -134,6 +150,18 @@ final class Design_Status {
 	public static function next( int $home ): array {
 		$status = self::of( $home );
 		$out    = array();
+		if ( $status['check_pages'] > 0 ) {
+			$out[] = array(
+				'key'   => 'checks',
+				'title' => __( 'Fix what the import checks found', 'dx-ui' ),
+				'why'   => sprintf(
+					/* translators: %d: number of pages. */
+					_n( 'They found something to fix on %d page of the design. The Pages tab says what, and where it is fixed.', 'They found something to fix on %d pages of the design. The Pages tab says what, and where each is fixed.', (int) $status['check_pages'], 'dx-ui' ),
+					(int) $status['check_pages']
+				),
+				'tab'   => 'pages',
+			);
+		}
 		if ( ! $status['document'] ) {
 			$out[] = array(
 				'key'   => 'document',
@@ -202,11 +230,12 @@ final class Design_Status {
 	}
 
 	/**
-	 * The pages of a design: its Home and every page made for it (in its scope), with what each one is.
+	 * The pages of a design: its Home and every page made for it (in its scope), with what each one is and what the import checks
+	 * found on it (checks(); with what they found, item by item, when $findings).
 	 *
-	 * @return array<int, array{id:int, title:string, kind:string, status:string, url:string, edit:string}>
+	 * @return array<int, array{id:int, title:string, kind:string, status:string, url:string, edit:string, checks:array<string, mixed>|null}>
 	 */
-	public static function pages( int $home ): array {
+	public static function pages( int $home, bool $findings = false ): array {
 		$ids = get_posts(
 			array(
 				'post_type'      => 'page',
@@ -240,10 +269,82 @@ final class Design_Status {
 				'status' => (string) get_post_status( $id ),
 				'url'    => (string) get_permalink( $id ),
 				'edit'   => (string) get_edit_post_link( $id, 'raw' ),
+				'checks' => self::checks( $id, $findings ),
 			);
 		}
 
 		return $out;
+	}
+
+	/**
+	 * What the import checks found on a page when they last checked it (Import_Audit::stored()), or null for a page they never
+	 * checked (one made on this site, not by an import). `found` is how many problems, `checked_at` when (empty for a check kept
+	 * before the time was), and `changed` whether the page was saved since, so what they found may be fixed already. With
+	 * $findings, the problems too, each with where it is fixed: the page's editor, the header's or the footer's (a template part,
+	 * or Appearance › Widgets for the footer the site's widgets hold), or a tab of the design (`tab`).
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public static function checks( int $page_id, bool $findings = false ): ?array {
+		$audit = Import_Audit::stored( $page_id );
+		if ( null === $audit ) {
+			return null;
+		}
+		$at       = (string) $audit['checked_at'];
+		$modified = (string) get_post_field( 'post_modified_gmt', $page_id );
+		$out      = array(
+			'found'      => count( $audit['findings'] ),
+			'checked_at' => $at,
+			'changed'    => '' !== $at && '' !== $modified && strtotime( $modified . ' UTC' ) > strtotime( $at ),
+		);
+		if ( ! $findings ) {
+			return $out;
+		}
+		$areas           = null;
+		$out['findings'] = array();
+		foreach ( $audit['findings'] as $finding ) {
+			$link = '';
+			$tab  = 'editability' === $finding['check'] ? 'blocks' : '';
+			if ( 'page' === $finding['where'] && '' === $tab && 'page' !== $finding['check'] ) {
+				$link = (string) get_edit_post_link( $page_id, 'raw' );
+			} elseif ( 'page' !== $finding['where'] ) {
+				$areas ??= \DX_UI\Admin\Part_Shortcuts::edit_links( $page_id );
+				$link    = (string) ( $areas[ $finding['where'] ]['url'] ?? '' );
+				// The site's header block takes its links from Menus and its logo from the Site Logo: Menus is not where a picture or a text of it is fixed.
+				if ( str_contains( $link, 'nav-menus.php' ) ) {
+					$link = '';
+				}
+			}
+			$out['findings'][] = array_merge(
+				$finding,
+				array(
+					'link' => $link,
+					'tab'  => $tab,
+				)
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Check a design's pages again (Import_Audit::page()), each page the import checks checked before, and keep what they find:
+	 * a page made on this site was never theirs to check. The page ids checked.
+	 *
+	 * @return array<int, int>
+	 */
+	public static function check_again( int $home ): array {
+		$done    = array();
+		$auditor = new Import_Audit();
+		foreach ( self::pages( $home ) as $page ) {
+			if ( null === $page['checks'] ) {
+				continue;
+			}
+			update_post_meta( $page['id'], Import_Audit::META, $auditor->page( $page['id'] ) );
+			$done[] = $page['id'];
+		}
+
+		return $done;
 	}
 
 	/** When the design was last imported (the newest conversion snapshot of its Home, else the Home itself), as ISO 8601 in UTC. */

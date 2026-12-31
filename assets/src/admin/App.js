@@ -17,7 +17,8 @@ import './screens/screens.css';
 function Designs() {
 	const route = useRoute();
 	if ( route.name === 'design' ) {
-		return <DesignScreen id={ route.id } tab={ route.tab } />;
+		// A design's own screen: another design opened is a new one, never the last one's until its answer comes.
+		return <DesignScreen key={ route.id } id={ route.id } tab={ route.tab } />;
 	}
 	return <DesignsScreen />;
 }

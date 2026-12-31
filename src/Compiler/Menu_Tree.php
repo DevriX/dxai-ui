@@ -12,9 +12,9 @@ namespace DX_UI\Compiler;
 final class Menu_Tree {
 
 	/**
-	 * Flat items for Navigation_Factory / Schema (backward compatible).
+	 * Flat items for Navigation_Factory / Schema (backward compatible), with an item's description when it has one.
 	 *
-	 * @return array<int, array{label:string, url:string}>
+	 * @return array<int, array{label:string, url:string, description?:string}>
 	 */
 	public static function flatten( array $tree ): array {
 		$out = array();
@@ -25,10 +25,15 @@ final class Menu_Tree {
 			$label = sanitize_text_field( (string) ( $item['label'] ?? '' ) );
 			$url   = (string) ( $item['url'] ?? '' );
 			if ( $label !== '' ) {
-				$out[] = array(
+				$row = array(
 					'label' => $label,
 					'url'   => $url !== '' ? $url : '#',
 				);
+				$description = sanitize_text_field( (string) ( $item['description'] ?? '' ) );
+				if ( $description !== '' ) {
+					$row['description'] = $description;
+				}
+				$out[] = $row;
 			}
 			$kids = is_array( $item['children'] ?? null ) ? $item['children'] : array();
 			foreach ( self::flatten( $kids ) as $child ) {
@@ -66,9 +71,15 @@ final class Menu_Tree {
 	 * only items and dropdown wrappers — was already right and is unchanged
 	 * (Services 5 children, Service Areas 7, Resources 3).
 	 *
-	 * @return array<int, array{label:string, url:string, children:array<int, array{label:string, url:string, children:array}>}>
+	 * In a header a dropdown may also open from a <button> (see
+	 * button_dropdown()), as Header_Template reads it for the menus.
+	 *
+	 * @param string $area 'footer' for a footer, where a button over a list is
+	 *                     the heading of a column folded on phones, not a
+	 *                     dropdown; anything else for a header or a nav.
+	 * @return array<int, array{label:string, url:string, children:array<int, array{label:string, url:string, children:array}>, description?:string}>
 	 */
-	public static function from_html( string $html ): array {
+	public static function from_html( string $html, string $area = '' ): array {
 		$html = trim( $html );
 		if ( $html === '' || ! str_contains( $html, '<a' ) ) {
 			return array();
@@ -110,13 +121,14 @@ final class Menu_Tree {
 			}
 		}
 
-		return self::items_from_container( $scope, $first );
+		return self::items_from_container( $scope, $first, $area !== 'footer' );
 	}
 
 	/**
+	 * @param bool $buttons Whether a dropdown may open from a button (button_dropdown()).
 	 * @return array<int, array{label:string, url:string, children:array}>
 	 */
-	private static function items_from_container( \DOMElement $scope, ?\DOMElement $first ): array {
+	private static function items_from_container( \DOMElement $scope, ?\DOMElement $first, bool $buttons ): array {
 		$items = array();
 		foreach ( $scope->childNodes as $child ) {
 			if ( ! $child instanceof \DOMElement ) {
@@ -128,6 +140,11 @@ final class Menu_Tree {
 				if ( $item !== null && ! self::is_logo( $child, $item['label'], $first ) ) {
 					$items[] = $item;
 				}
+				continue;
+			}
+			$dropdown = $buttons ? self::button_dropdown( $child ) : null;
+			if ( $dropdown !== null ) {
+				$items[] = $dropdown;
 				continue;
 			}
 			$groups = self::link_groups( $child );
@@ -152,7 +169,7 @@ final class Menu_Tree {
 			}
 			// Anything else is layout — a header row, a link list, a <ul>/<li>:
 			// its links are items of THIS level, found by descending into it.
-			foreach ( self::items_from_container( $child, $first ) as $item ) {
+			foreach ( self::items_from_container( $child, $first, $buttons ) as $item ) {
 				$items[] = $item;
 			}
 		}
@@ -228,6 +245,71 @@ final class Menu_Tree {
 		}
 
 		return $head;
+	}
+
+	/**
+	 * A dropdown that opens from a button, as an item with its links as
+	 * children, or null when the wrapper is not one.
+	 *
+	 * The shape Header_Template::dropdown_parts() reads for the menus: a
+	 * trigger and one panel, nothing else that shows. The trigger is a
+	 * <button>, or holds aria-expanded / aria-haspopup, and has no link — the
+	 * usual React, shadcn and Claude Design markup, `<div><button>Services
+	 * </button><div hidden>…links</div></div>`, compiled as `<button
+	 * class="dxui-toggle-open">` and a `dxui-on-open` panel. link_groups()
+	 * does not see such a trigger, so its label was lost and its links became
+	 * items of the level above. The panel is not a link or a list item and
+	 * holds two links or more, or one when the design hides it until opened.
+	 * The item has no address of its own ('#'), as in the menus.
+	 *
+	 * A button that opens the whole menu on phones ("Menu", "Toggle
+	 * navigation", or an icon with no words) is not a dropdown: its links
+	 * stay items of the level they are drawn in.
+	 */
+	private static function button_dropdown( \DOMElement $wrap ): ?array {
+		if ( in_array( strtolower( $wrap->tagName ), array( 'a', 'button', 'nav', 'header', 'ul', 'ol' ), true ) ) {
+			return null;
+		}
+		$shown = array();
+		foreach ( $wrap->childNodes as $node ) {
+			if ( $node instanceof \DOMElement && ( trim( (string) $node->textContent ) !== '' || $node->getElementsByTagName( 'a' )->length > 0 ) ) {
+				$shown[] = $node;
+			}
+		}
+		if ( count( $shown ) !== 2 ) {
+			return null;
+		}
+		list( $trigger, $panel ) = $shown;
+		$opens = strtolower( $trigger->tagName ) === 'button' || $trigger->hasAttribute( 'aria-expanded' ) || $trigger->hasAttribute( 'aria-haspopup' );
+		if ( ! $opens || $trigger->getElementsByTagName( 'a' )->length > 0 || in_array( strtolower( $panel->tagName ), array( 'a', 'li' ), true ) ) {
+			return null;
+		}
+		$links  = $panel->getElementsByTagName( 'a' );
+		$class  = ' ' . $panel->getAttribute( 'class' ) . ' ';
+		$hidden = $panel->hasAttribute( 'hidden' ) || str_contains( $class, ' hidden ' ) || str_contains( $class, 'dxui-on-' );
+		if ( $links->length < ( $hidden ? 1 : 2 ) ) {
+			return null;
+		}
+		$label = self::label_of( $trigger );
+		if ( $label === '' || mb_strlen( $label ) > 80 || preg_match( '/^(?:(?:open|close|toggle|show|hide)\s+)?(?:the\s+)?(?:main\s+|mobile\s+|site\s+)?(?:menu|navigation|nav)(?:\s+menu)?$/i', $label ) ) {
+			return null;
+		}
+		$kids = array();
+		foreach ( $links as $a ) {
+			$kid = self::item_from_anchor( $a );
+			if ( $kid !== null ) {
+				$kids[] = $kid;
+			}
+		}
+		if ( $kids === array() ) {
+			return null;
+		}
+
+		return array(
+			'label'    => $label,
+			'url'      => '#',
+			'children' => $kids,
+		);
 	}
 
 	/**
@@ -321,14 +403,16 @@ final class Menu_Tree {
 	}
 
 	/**
-	 * @return array{label:string, url:string, children:array}|null
+	 * A link as a menu item. A link whose words are a stack of elements — a title and the line that describes it
+	 * (`<a><span>Water Damage</span><span>Leaks, floods</span></a>`) — is two things: the first is the label, the second the
+	 * item's description, as Header_Template reads the same link for the menus it installs (Header_Html::stack()). Its label
+	 * was the two run together ("Water Damage Leaks, floods").
+	 *
+	 * @return array{label:string, url:string, children:array, description?:string}|null
 	 */
 	private static function item_from_anchor( \DOMElement $a ): ?array {
-		$label = trim( preg_replace( '/\s+/', ' ', $a->textContent ) ?? '' );
-		$label = html_entity_decode( $label, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		// Strip decorative caret glyphs Design.com leaves as "?" or "▾".
-		$label = trim( (string) preg_replace( '/[\x{25BE}\x{25BC}\x{25B8}\?\x{2026}]+$/u', '', $label ) );
-		$label = sanitize_text_field( $label );
+		$stack = self::title_and_description( $a );
+		$label = null !== $stack ? $stack[0] : self::label_of( $a );
 		if ( $label === '' || mb_strlen( $label ) > 80 ) {
 			return null;
 		}
@@ -337,10 +421,45 @@ final class Menu_Tree {
 			return null;
 		}
 
-		return array(
+		$item = array(
 			'label'    => $label,
 			'url'      => $url !== '' ? $url : '#',
 			'children' => array(),
 		);
+		if ( null !== $stack && $stack[1] !== '' ) {
+			$item['description'] = $stack[1];
+		}
+
+		return $item;
+	}
+
+	/**
+	 * The title and the description of a link whose words are a stack of elements, null for any other link (a label with a
+	 * styled word in it, an icon beside the words: Header_Html::stack()).
+	 *
+	 * @return array{0: string, 1: string}|null
+	 */
+	private static function title_and_description( \DOMElement $a ): ?array {
+		$inner = '';
+		foreach ( $a->childNodes as $child ) {
+			$inner .= (string) $a->ownerDocument->saveHTML( $child );
+		}
+		$stack = \DX_UI\Chrome\Header_Html::stack( $inner );
+		if ( null === $stack ) {
+			return null;
+		}
+		$title = sanitize_text_field( $stack['parts'][0]['text'] );
+
+		return $title === '' ? null : array( $title, sanitize_text_field( $stack['parts'][1]['text'] ) );
+	}
+
+	/** An item's words: the element's text on one line, without a trailing caret glyph. */
+	private static function label_of( \DOMElement $el ): string {
+		$label = trim( preg_replace( '/\s+/', ' ', $el->textContent ) ?? '' );
+		$label = html_entity_decode( $label, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		// Strip decorative caret glyphs Design.com leaves as "?" or "▾".
+		$label = trim( (string) preg_replace( '/[\x{25BE}\x{25BC}\x{25B8}\?\x{2026}]+$/u', '', $label ) );
+
+		return sanitize_text_field( $label );
 	}
 }
