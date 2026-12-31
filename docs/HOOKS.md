@@ -374,7 +374,7 @@ a draft while a person looks at the whole site before it goes live (Network\Site
 @param string $status  'publish'.
 @param int    $home_id The design's Home.
 
-- `src/Pages/Team_Pages.php:2083` — value and arguments: `'publish'`, `$home`
+- `src/Pages/Team_Pages.php:2140` — value and arguments: `'publish'`, `$home`
 - `src/Structures/Site_From_Menu.php:991` — value and arguments: `'publish'`, `$home_id`
 
 ### dx_ui_page_css_trim
@@ -454,7 +454,7 @@ strings for the same content.
 What the library is for in a run of the pages made from a Home (LIBRARY).
 @param string $policy 'team' (the team's layouts), 'fill', 'prefer' or 'off'.
 
-- `src/Pages/Team_Pages.php:258` — value and arguments: `$policy`
+- `src/Pages/Team_Pages.php:268` — value and arguments: `$policy`
 
 ### dx_ui_template
 

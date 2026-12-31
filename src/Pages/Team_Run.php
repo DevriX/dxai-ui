@@ -28,11 +28,24 @@ final class Team_Run {
 	/** The records of a team page that a run writes, besides its content. */
 	private const KEYS = array( Team_Pages::HASH, Copy_Writer::HASH, Team_Pages::OPS_META, Team_Pages::AI_META, Team_Pages::ARR_META, Team_Chrome::HASH );
 
-	/** An option per design, its value the time it was taken, while one request makes its pages or gives them back. */
+	/** An option per design while one request makes its pages or gives them back: "<time>|<the request's token>", the time renewed as the run goes (beat()). */
 	public const LOCK = 'dx_ui_team_lock_';
 
-	/** A lock older than this is taken over: the request that held it ended without letting it go. */
+	/**
+	 * A lock not renewed for this long is taken over: the request that held it died without letting it go. A run renews it between
+	 * its steps (beat()); the longest step is one AI request, asked again twice (Claude_Engine: three of Remote_Client's 120 seconds,
+	 * and the waits between them), well within this.
+	 */
 	public const LOCK_TTL = 15 * MINUTE_IN_SECONDS;
+
+	/** @var array<int, string> The locks this request holds, by design: the value it wrote last. */
+	private static array $held = array();
+
+	/** @var array<int, true> The designs whose lock this request lets go of when it ends, however it ends. */
+	private static array $watched = array();
+
+	/** @var array<int, string> By design, the record of the run before this one (begin()): put back if this one ends having changed nothing. */
+	private static array $last = array();
 
 	/**
 	 * Hold the design's pages for this request: false while another request makes them or gives them back. Two requests at once
@@ -40,26 +53,82 @@ final class Team_Run {
 	 * back then.
 	 */
 	public static function hold( int $home ): bool {
-		$key = self::LOCK . $home;
-		if ( add_option( $key, (string) time(), '', false ) ) {
-			return true;
+		global $wpdb;
+		$key  = self::LOCK . $home;
+		$mine = time() . '|' . wp_generate_uuid4();
+		// One insert decides between two requests at once: add_option() reads first and then writes over a row it did not see.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- an atomic insert no API offers.
+		$took = (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $key, $mine ) );
+		if ( $took !== 1 ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- read past the cache: another request wrote it.
+			$was = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ) );
+			if ( (int) $was > time() - self::LOCK_TTL ) {
+				return false;
+			}
+			// One request takes an old lock over: the one whose write still finds the value it read.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a compare-and-set no API offers.
+			$took = (int) $wpdb->update( $wpdb->options, array( 'option_value' => $mine ), array( 'option_name' => $key, 'option_value' => $was ) );
 		}
-		$was = (string) get_option( $key, '0' );
-		if ( (int) $was > time() - self::LOCK_TTL ) {
+		self::forget( $key );
+		if ( $took !== 1 ) {
 			return false;
 		}
-		// One request takes an old lock over: the one whose write still finds the time it read.
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a compare-and-set no API offers.
-		$took = (int) $wpdb->update( $wpdb->options, array( 'option_value' => (string) time() ), array( 'option_name' => $key, 'option_value' => $was ) );
-		wp_cache_delete( $key, 'options' );
+		self::$held[ $home ] = $mine;
+		if ( ! isset( self::$watched[ $home ] ) ) {
+			// A request that dies of an error or of its time limit runs no `finally`, but it runs this.
+			self::$watched[ $home ] = true;
+			register_shutdown_function( array( self::class, 'release' ), $home );
+		}
 
-		return $took === 1;
+		return true;
 	}
 
-	/** Let the design's pages go (hold()). */
+	/**
+	 * The run that holds the design is alive: its lock is renewed, so no other request takes it over while this one waits on an AI.
+	 * A run that was taken over (it went quiet for LOCK_TTL) holds nothing any more, and lets nothing go.
+	 */
+	public static function beat( int $home ): void {
+		$mine = self::$held[ $home ] ?? null;
+		if ( $mine === null ) {
+			return;
+		}
+		$now = time() . substr( $mine, (int) strpos( $mine, '|' ) );
+		if ( $now === $mine ) {
+			return;
+		}
+		global $wpdb;
+		$key = self::LOCK . $home;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a compare-and-set no API offers.
+		if ( 1 === (int) $wpdb->update( $wpdb->options, array( 'option_value' => $now ), array( 'option_name' => $key, 'option_value' => $mine ) ) ) {
+			self::$held[ $home ] = $now;
+		} else {
+			unset( self::$held[ $home ] );
+		}
+		self::forget( $key );
+	}
+
+	/** Let the design's pages go (hold()): only the lock this request holds, never one another request took over since. */
 	public static function release( int $home ): void {
-		delete_option( self::LOCK . $home );
+		$mine = self::$held[ $home ] ?? null;
+		if ( $mine === null ) {
+			return;
+		}
+		unset( self::$held[ $home ] );
+		global $wpdb;
+		$key = self::LOCK . $home;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a compare-and-delete no API offers.
+		$wpdb->delete( $wpdb->options, array( 'option_name' => $key, 'option_value' => $mine ) );
+		self::forget( $key );
+	}
+
+	/** The option was written past the options API: what this request cached of it goes. */
+	private static function forget( string $key ): void {
+		wp_cache_delete( $key, 'options' );
+		$none = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $none ) && isset( $none[ $key ] ) ) {
+			unset( $none[ $key ] );
+			wp_cache_set( 'notoptions', $none, 'options' );
+		}
 	}
 
 	/**
@@ -68,6 +137,7 @@ final class Team_Run {
 	 * @return array<int, array{content:string, meta:array<string, string|null>}>
 	 */
 	public static function begin( int $home ): array {
+		self::$last[ $home ] = (string) get_post_meta( $home, self::META, true );
 		$out = array();
 		foreach ( array_merge( array( $home ), Team_Quality::page_ids( $home ) ) as $id ) {
 			$id = (int) $id;
@@ -85,7 +155,8 @@ final class Team_Run {
 	}
 
 	/**
-	 * Keep what the run changed.
+	 * Keep what the run changed. A run keeps it on its way too (Team_Pages::build()): the pages it made, before they are written; the
+	 * pages written; each page's words: a run that is stopped can be given back as far as it went.
 	 *
 	 * @param array<int, array{content:string, meta:array<string, string|null>}> $before begin().
 	 * @param array<int, int>                                                    $made   The pages the run made.
@@ -124,7 +195,17 @@ final class Team_Run {
 			}
 		}
 		if ( $posts === array() && $items === array() ) {
-			// The run changed nothing: what the last one did is still the last thing that was done.
+			// The run changed nothing: what the last one did is still the last thing that was done — a record this run kept on its
+			// way (the pages it made, before it wrote them) goes, and the last run's is there again.
+			$last = self::$last[ $home ] ?? null;
+			if ( $last !== null && (string) get_post_meta( $home, self::META, true ) !== $last ) {
+				if ( $last === '' ) {
+					delete_post_meta( $home, self::META );
+				} else {
+					update_post_meta( $home, self::META, wp_slash( $last ) );
+				}
+			}
+
 			return self::summary( $home );
 		}
 		update_post_meta( $home, self::META, wp_slash( (string) wp_json_encode( array( 'at' => time(), 'posts' => $posts, 'items' => $items ), JSON_UNESCAPED_SLASHES ) ) );
@@ -272,9 +353,19 @@ final class Team_Run {
 		return true;
 	}
 
-	/** Whether a post is no longer as the run left it. */
+	/**
+	 * Whether a post is no longer as the run left it. A page the run made and did not finish — it was stopped, and the page is a
+	 * draft still waiting for it (Team_Pages::PENDING), shown to no one — is as the run left it, whatever the run had written in it.
+	 */
 	private static function changed( int $id, array $p ): bool {
-		return get_post( $id ) === null || md5( (string) get_post_field( 'post_content', $id ) ) !== (string) $p['after'];
+		if ( get_post( $id ) === null ) {
+			return true;
+		}
+		if ( ! empty( $p['created'] ) && get_post_status( $id ) === 'draft' && (string) get_post_meta( $id, Team_Pages::PENDING, true ) !== '' ) {
+			return false;
+		}
+
+		return md5( (string) get_post_field( 'post_content', $id ) ) !== (string) $p['after'];
 	}
 
 	/** @return array{at:int, posts:array<int, array<string, mixed>>, items:array<int, array<string, mixed>>}|null */
