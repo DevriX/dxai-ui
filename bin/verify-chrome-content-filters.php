@@ -143,5 +143,74 @@ $expect( 'a post\'s content of no blocks still gets its paragraphs (wpautop is w
 $expect( 'every callback is where it was', $before_hooks === $callbacks() );
 $expect( 'and nothing is left running', ! doing_filter( 'the_content' ) );
 
+// A callback's file is where PHP found it, links followed; ABSPATH is as wp-config.php spells it. Where wp-includes was a link, no
+// callback of WordPress was WordPress's, and the header and the footer were drawn without their blocks (Template_Chrome::is_own()).
+echo "\nWhere WordPress's or the plugin's folder is a link\n";
+$can = method_exists( Template_Chrome::class, 'roots' ) && method_exists( Template_Chrome::class, 'own_roots' );
+$expect( 'the folders a callback is judged by can be read (Template_Chrome::roots(), own_roots())', $can );
+if ( ! $can ) {
+	echo "\n$pass passed, $fail failed\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI report.
+	foreach ( $made as $id ) {
+		wp_delete_post( (int) $id, true );
+	}
+	exit( 1 );
+}
+$is_own = new ReflectionMethod( Template_Chrome::class, 'is_own' );
+$is_own->setAccessible( true );
+$expect( 'WordPress\'s callbacks are WordPress\'s, the plugin\'s are the plugin\'s, and one defined here is neither', $is_own->invoke( null, 'do_blocks' ) && $is_own->invoke( null, 'wptexturize' ) && $is_own->invoke( null, array( Template_Chrome::class, 'roots' ) ) && ! $is_own->invoke( null, $adds ) );
+$core = trailingslashit( wp_normalize_path( dirname( (string) ( new ReflectionFunction( 'add_filter' ) )->getFileName() ) ) );
+$own  = new ReflectionMethod( Template_Chrome::class, 'own_roots' );
+$own->setAccessible( true );
+$expect( '…and the folder PHP found WordPress in is one of them, however ABSPATH is spelled', in_array( $core, $own->invoke( null ), true ), wp_json_encode( $own->invoke( null ) ) );
+$tmp   = trailingslashit( get_temp_dir() ) . 'dxui-chrome-links-' . wp_generate_password( 8, false );
+$links = array();
+$fns   = array();
+try {
+	// A copy of WordPress elsewhere, a site whose wp-includes links to it, a site reached through a link (a deploy's `current`), and
+	// a plugin folder that links to its code.
+	foreach ( array( 'core/wp-includes', 'site-link', 'release/wp-includes', 'repo/dx-ui/src' ) as $dir ) {
+		wp_mkdir_p( "$tmp/$dir" );
+	}
+	$links = array(
+		"$tmp/site-link/wp-includes" => "$tmp/core/wp-includes",
+		"$tmp/current"               => "$tmp/release",
+		"$tmp/plugin-link"           => "$tmp/repo/dx-ui",
+	);
+	foreach ( $links as $link => $target ) {
+		symlink( $target, $link );
+	}
+	$name = 'dxui_links_' . strtolower( wp_generate_password( 8, false ) );
+	$defs = array(
+		'linked wp-includes'  => array( "$tmp/core/wp-includes/a.php", "$tmp/site-link/wp-includes/a.php", "$tmp/site-link/wp-includes", "$tmp/site-link/wp-content/plugins/dx-ui/src" ),
+		'site through a link' => array( "$tmp/release/wp-includes/b.php", "$tmp/current/wp-includes/b.php", "$tmp/current/wp-includes", "$tmp/current/wp-content/plugins/dx-ui/src" ),
+		'linked plugin'       => array( "$tmp/repo/dx-ui/src/c.php", "$tmp/plugin-link/src/c.php", "$tmp/plain/wp-includes", "$tmp/plugin-link/src" ),
+	);
+	foreach ( $defs as $case => list( $real, $through, $includes, $src ) ) {
+		$fn = $name . '_' . count( $fns );
+		file_put_contents( $real, "<?php\nfunction $fn() {}\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- a fixture.
+		require $through;
+		$fns[ $case ] = $fn;
+		$file          = wp_normalize_path( (string) ( new ReflectionFunction( $fn ) )->getFileName() );
+		$written       = array( trailingslashit( wp_normalize_path( $includes ) ), trailingslashit( wp_normalize_path( $src ) ) );
+		$expect( "$case: PHP names the file where the link leads, so the folder as written does not hold it", ! str_starts_with( $file, $written[0] ) && ! str_starts_with( $file, $written[1] ), $file );
+		$expect( "…and the callback is still the site's own", $is_own->invoke( null, $fn, Template_Chrome::roots( $includes, $src ) ), wp_json_encode( Template_Chrome::roots( $includes, $src ) ) );
+	}
+	$expect( 'a callback outside both folders is not, links or not', ! $is_own->invoke( null, $adds, Template_Chrome::roots( "$tmp/site-link/wp-includes", "$tmp/plugin-link/src" ) ) );
+} finally {
+	foreach ( array_keys( $links ) as $link ) {
+		if ( is_link( $link ) ) {
+			unlink( $link ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- a fixture.
+		}
+	}
+	if ( is_dir( $tmp ) ) {
+		$tree = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $tmp, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST );
+		foreach ( $tree as $node ) {
+			$node->isDir() && ! $node->isLink() ? rmdir( $node->getPathname() ) : unlink( $node->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a fixture.
+		}
+		rmdir( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- a fixture.
+	}
+}
+$expect( '…and nothing of the fixture is left', ! file_exists( $tmp ) );
+
 echo "\n$pass passed, $fail failed\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI report.
 exit( $fail > 0 ? 1 : 0 );

@@ -59,6 +59,13 @@ final class Template_Chrome {
 	/** Whether open() opened the page's <main>, for close() to end. */
 	private static bool $main = false;
 
+	/**
+	 * The folders of WordPress's and the plugin's code (own_roots()), once a request.
+	 *
+	 * @var array<int, string>|null
+	 */
+	private static ?array $own_roots = null;
+
 	public function register(): void {
 		// The content the template asks for is the page's, less the blocks open() has drawn before the header. Before do_blocks (9).
 		add_filter( 'the_content', array( self::class, 'body' ), 7 );
@@ -397,9 +404,15 @@ final class Template_Chrome {
 	/**
 	 * Whether a callback is defined in WordPress (wp-includes) or in the plugin's code (src/).
 	 *
-	 * @param mixed $callback
+	 * A callback's file is where PHP found it, with every link in its path followed; ABSPATH and DX_UI_DIR are as wp-config.php and
+	 * the plugin spell them. Where wp-includes is a link (a shared copy of WordPress, a deploy that links its release), the two did
+	 * not agree: every callback of WordPress was taken for another plugin's, and the header and the footer were drawn without
+	 * their blocks. Each folder is compared both ways (own_roots()).
+	 *
+	 * @param mixed                  $callback
+	 * @param array<int, string>|null $roots The folders, ending in a slash; own_roots() when null.
 	 */
-	private static function is_own( $callback ): bool {
+	private static function is_own( $callback, ?array $roots = null ): bool {
 		try {
 			if ( is_string( $callback ) && str_contains( $callback, '::' ) ) {
 				$callback = explode( '::', $callback, 2 );
@@ -421,8 +434,56 @@ final class Template_Chrome {
 			return false;
 		}
 		$file = wp_normalize_path( $file );
+		foreach ( $roots ?? self::own_roots() as $root ) {
+			if ( str_starts_with( $file, $root ) ) {
+				return true;
+			}
+		}
 
-		return str_starts_with( $file, wp_normalize_path( ABSPATH . 'wp-includes/' ) ) || str_starts_with( $file, wp_normalize_path( DX_UI_DIR . 'src/' ) );
+		return false;
+	}
+
+	/**
+	 * The folders a callback of WordPress or of the plugin is defined in: wp-includes and the plugin's src/, as written and as PHP
+	 * reads a file in them (roots()), and the folders PHP loaded `add_filter()` and this class from, which are spelled the way a
+	 * callback's file is, whatever the links, even where realpath() may not look (open_basedir).
+	 *
+	 * @return array<int, string>
+	 */
+	private static function own_roots(): array {
+		if ( self::$own_roots === null ) {
+			$core            = ( new \ReflectionFunction( 'add_filter' ) )->getFileName();
+			$found           = array( dirname( __DIR__ ) );
+			$found[]         = false === $core ? '' : dirname( $core );
+			self::$own_roots = array_values(
+				array_unique(
+					array_merge(
+						self::roots( ABSPATH . 'wp-includes', DX_UI_DIR . 'src' ),
+						array_map( static fn( string $dir ): string => trailingslashit( wp_normalize_path( $dir ) ), array_filter( $found ) )
+					)
+				)
+			);
+		}
+
+		return self::$own_roots;
+	}
+
+	/**
+	 * Folders as written and as their links lead (realpath()), each ending in a slash, for is_own().
+	 *
+	 * @return array<int, string>
+	 */
+	public static function roots( string ...$dirs ): array {
+		$roots = array();
+		foreach ( $dirs as $dir ) {
+			foreach ( array( $dir, (string) realpath( $dir ) ) as $path ) {
+				if ( '' !== $path ) {
+					$roots[] = trailingslashit( wp_normalize_path( $path ) );
+				}
+			}
+		}
+
+		return array_values( array_unique( $roots ) );
 	}
 
 	private static function reset(): void {
