@@ -95,7 +95,7 @@ final class Engine {
 			}
 
 			$variant = Variants::resolve( $candidate->variants, $this->theme );
-			if ( $variant === null ) {
+			if ( $variant === null || ! self::safe_variant( $variant ) ) {
 				$this->unresolved[] = $class;
 				continue;
 			}
@@ -803,36 +803,84 @@ final class Engine {
 	 * Whether a property and its value are one declaration and nothing more. A value comes from the class as written
 	 * (`bg-[…]`, `w-[…]`), and the class from markup a person or an AI wrote: `bg-[red;}html{opacity:0]` declared
 	 * `background-color:red;}html{opacity:0` — the end of the design's scoped rule and a rule of its own for the whole
-	 * page. Arbitrary properties (`[color:…]`) and variants (`[&…]:`) were refused such text already; a value was not.
-	 *
-	 * Refused: a `{` or `}` outside quotes; a `;` outside quotes and brackets (`url(data:…;utf8,…)` and `content-['a;b']`
-	 * keep theirs); brackets or quotes left open, or closed that were not opened; `</style` or `<!--` anywhere, which end
-	 * the <style> element the sheet is written in. A backslash escape is one character, as CSS reads it.
+	 * page. What the value may hold is safe_text()'s.
 	 */
 	private static function safe_declaration( string $property, string $value ): bool {
-		if ( preg_match( '/^-{0,2}[A-Za-z][A-Za-z0-9-]*$/', $property ) !== 1 || preg_match( '/<\/style|<!--/i', $value ) === 1 ) {
+		return preg_match( '/^-{0,2}[A-Za-z][A-Za-z0-9-]*$/', $property ) === 1 && self::safe_text( $value, true );
+	}
+
+	/**
+	 * Whether the variant a class wrote goes into the sheet as one at-rule and one selector: `min-[…]:`, `supports-[…]:`,
+	 * `@min-[…]:`, `[@…]:`, `[&…]:`, `group-[…]:` and `has-[…]:` write their brackets' text into the rule's at-rule or
+	 * selector as it is, and `min-[1px){}html{opacity:0]:flex` closed the media query and opened a rule for the whole page.
+	 *
+	 * @param array{at_rules:array<int,string>, prefix:string, suffix:string, weight:int} $variant Variants::resolve()'s.
+	 */
+	private static function safe_variant( array $variant ): bool {
+		foreach ( array_merge( $variant['at_rules'], array( $variant['prefix'], $variant['suffix'] ) ) as $text ) {
+			if ( ! self::safe_text( (string) $text, false ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether text a class wrote can go into the sheet without the browser reading more into it than the engine does: one
+	 * declaration's value ($value), or a variant's at-rule or selector. The engine follows quotes and brackets; what it
+	 * cannot follow is refused, so the browser and the engine always agree where the text ends.
+	 *
+	 * Refused:
+	 * - `{` or `}` outside quotes, and `;` outside quotes (a value keeps one inside brackets: `url(data:…;utf8,…)`);
+	 * - brackets or quotes left open, or closed that were not opened;
+	 * - `/*` or `*\/` anywhere, inside quotes too: a comment hides from the browser what the engine still counts, and one
+	 *   left open hides every rule after it;
+	 * - `</style` or `<!--` anywhere, which end the <style> element the sheet is written in;
+	 * - a backslash outside quotes, and a line break or control character anywhere: an escape can spell a name the
+	 *   engine does not see (`u\72l(` is `url(`), and a line break ends a string early;
+	 * - in `url(` written without quotes, a quote, a `(`, a space or a backslash: the browser takes everything up to the
+	 *   next `)` as one broken address, quotes and braces with it (CSS Syntax, consume a url token).
+	 *
+	 * A design loses nothing it draws with: a browser drops the rest of these as invalid, and a class does not need a
+	 * backslash outside quotes to write a value (`_` is a space, and quotes hold the rest).
+	 */
+	private static function safe_text( string $text, bool $value ): bool {
+		if ( preg_match( '/<\/style|<!--|\/\*|\*\/|[\x00-\x08\x0A-\x1F\x7F]/i', $text ) === 1 ) {
 			return false;
 		}
 		$open  = array();
 		$quote = '';
-		$len   = strlen( $value );
+		$len   = strlen( $text );
 		for ( $i = 0; $i < $len; $i++ ) {
-			$char = $value[ $i ];
-			if ( $char === '\\' ) {
-				++$i;
-				continue;
-			}
+			$char = $text[ $i ];
 			if ( $quote !== '' ) {
-				if ( $char === $quote ) {
+				if ( $char === '\\' ) {
+					++$i;
+				} elseif ( $char === $quote ) {
 					$quote = '';
 				}
 				continue;
+			}
+			if ( $char === '\\' ) {
+				return false;
+			}
+			if ( ( $char === 'u' || $char === 'U' ) && substr_compare( $text, 'url(', $i, 4, true ) === 0
+				&& ( $i === 0 || preg_match( '/[A-Za-z0-9_\x80-\xFF-]/', $text[ $i - 1 ] ) !== 1 ) ) {
+				$end = self::unquoted_url_end( $text, $i + 4 );
+				if ( $end === false ) {
+					return false;
+				}
+				if ( $end > 0 ) {
+					$i = $end;
+					continue;
+				}
 			}
 			if ( $char === '"' || $char === "'" ) {
 				$quote = $char;
 			} elseif ( $char === '{' || $char === '}' ) {
 				return false;
-			} elseif ( $char === ';' && $open === array() ) {
+			} elseif ( $char === ';' && ( ! $value || $open === array() ) ) {
 				return false;
 			} elseif ( $char === '(' || $char === '[' ) {
 				$open[] = $char === '(' ? ')' : ']';
@@ -842,6 +890,40 @@ final class Engine {
 		}
 
 		return $quote === '' && $open === array();
+	}
+
+	/**
+	 * Where a `url(` whose address is written without quotes ends: the offset of its `)`; 0 when the address is quoted,
+	 * which is an ordinary function the caller goes on reading; false when the browser would read it as a broken address
+	 * (safe_text()).
+	 *
+	 * @param int $from The offset just after `url(`.
+	 */
+	private static function unquoted_url_end( string $text, int $from ): int|false {
+		$len = strlen( $text );
+		$at  = $from;
+		while ( $at < $len && ( $text[ $at ] === ' ' || $text[ $at ] === "\t" ) ) {
+			++$at;
+		}
+		if ( $at < $len && ( $text[ $at ] === '"' || $text[ $at ] === "'" ) ) {
+			return 0;
+		}
+		for ( ; $at < $len; $at++ ) {
+			$char = $text[ $at ];
+			if ( $char === ')' ) {
+				return $at;
+			}
+			if ( $char === ' ' || $char === "\t" ) {
+				$rest = ltrim( substr( $text, $at ), " \t" );
+
+				return str_starts_with( $rest, ')' ) ? $len - strlen( $rest ) : false;
+			}
+			if ( $char === '"' || $char === "'" || $char === '(' || $char === '\\' ) {
+				return false;
+			}
+		}
+
+		return false;
 	}
 
 	/**

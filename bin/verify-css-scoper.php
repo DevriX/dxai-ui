@@ -80,6 +80,46 @@ $sheet = $purger->compile( '<div class="' . esc_attr( implode( ' ', array_keys( 
 $lost  = array_keys( array_filter( $kept, static fn( string $body ): bool => ! str_contains( $sheet, $body ) ) );
 $expect( 'a value with a ; or } inside quotes or brackets keeps its rule: a URL, a data: picture, content, repeat(), calc(), a shadow', $lost === array(), implode( ', ', $lost ) );
 
+// What the engine cannot follow, the browser must not read either (Tailwind\Engine::safe_text()): a comment hides from the browser
+// what the engine still counts, one left open hides every rule after it, and an address in url() written without quotes takes
+// quotes and braces into itself. Each such class is refused on its own, so no two of them can make a comment together, and the
+// class written after them keeps its rule.
+$broken = array( 'bg-[red/*]', 'text-[red*/]', "bg-[url(a'b'.png)]", 'bg-[url(a(b).png)]', 'bg-[url(a_b.png)]', 'w-[1px\\]', 'w-[1px\\,]', "before:content-['a/*b']" );
+$markup = '<div class="' . esc_attr( implode( ' ', $broken ) ) . ' pt-[7px]">x</div>';
+$plain  = $purger->compile( '<div class="pt-[7px]">x</div>', '', 7 );
+$no_new = static fn( string $sheet ): bool => substr_count( $sheet, '/*' ) === substr_count( $plain, '/*' ) && substr_count( $sheet, '*/' ) === substr_count( $plain, '*/' );
+$sheet  = $purger->compile( $markup, '', 7 );
+$expect( 'a value with a comment, a broken url() or a backslash outside quotes makes no rule', ! preg_match( '/red\/\*|red\*\/|url\(a[\'(\s]|1px\\\\|a\/\*b/', $sheet ), (string) preg_replace( '/@keyframes.*$/s', '', $sheet ) );
+$expect( '…and each is reported as a class the engine could not resolve', array_diff( $broken, $purger->unresolved( $markup, '' ) ) === array(), wp_json_encode( array_values( array_diff( $broken, $purger->unresolved( $markup, '' ) ) ) ) );
+$expect( '…and they leave no comment in the sheet, so the class written after them keeps its rule', $no_new( $sheet ) && str_contains( $sheet, 'padding-top:7px;' ), substr_count( $sheet, '/*' ) . ' comments' );
+
+// A variant writes its brackets' text into the rule's at-rule or selector (Tailwind\Variants): `min-[…]:`, `@min-[…]:`, `supports-[…]:`,
+// `[@…]:`, `[&…]:`, `group-[…]:` and `has-[…]:` closed the design's rule with it and opened one for the whole page.
+echo "\nA variant written in a class stays in its rule\n";
+$variants = array( 'min-[1px){}html{opacity:0]:flex', '@min-[1px){}html{opacity:0]:flex', 'supports-[x:y){}html{opacity:0]:flex', '[@media_print{}html{opacity:0}]:flex', '[&:hover{}html{opacity:0}]:flex', 'group-[:hover{}html{opacity:0}]:flex', 'has-[a{}html{opacity:0}]:flex', '[@media_print;]:flex', '[@media_print/*]:flex' );
+$markup   = '<div class="' . esc_attr( implode( ' ', $variants ) ) . ' pt-[7px]">x</div>';
+$sheet    = $purger->compile( $markup, '', 7 );
+$expect( 'a variant that would end the rule makes no rule: no html rule, no ; or comment in an at-rule', ! preg_match( '/opacity:0|\}\s*html\s*\{|@media print[;\/]/i', $sheet ), (string) preg_replace( '/@keyframes.*$/s', '', $sheet ) );
+$expect( '…and each is reported as a class the engine could not resolve', array_diff( $variants, $purger->unresolved( $markup, '' ) ) === array(), wp_json_encode( array_values( array_diff( $variants, $purger->unresolved( $markup, '' ) ) ) ) );
+$expect( '…and they leave no comment in the sheet, so the class written after them keeps its rule', $no_new( $sheet ) && str_contains( $sheet, 'padding-top:7px;' ), substr_count( $sheet, '/*' ) . ' comments' );
+$kept  = array(
+	'min-[900px]:flex'                => '@media (min-width: 900px)',
+	'@min-[30rem]:grid'               => '@container (min-width: 30rem)',
+	'supports-[display:grid]:grid'    => '@supports (display:grid)',
+	'[@media(hover:hover)]:underline' => '@media(hover:hover)',
+	'[&>li]:p-2'                      => ' > li',
+	"[&[data-open='1']]:block"        => "block[data-open='1']",
+	'group-[.is-open]:block'          => '.group.is-open ',
+	'data-[state=open]:block'         => '[data-state="open"]',
+	"before:content-['\\201C']"       => "content:'\\201C';",
+	'bg-[url(/img/a.png)]'            => 'background-image:url(/img/a.png);',
+	"bg-[url('/img/a_b.png')]"        => "background-image:url('/img/a b.png');",
+	'bg-[url(_/img/a.png_)]'          => 'background-image:url( /img/a.png );',
+);
+$sheet = $purger->compile( '<div class="' . esc_attr( implode( ' ', array_keys( $kept ) ) ) . '">x</div>', '', 7 );
+$lost  = array_keys( array_filter( $kept, static fn( string $body ): bool => ! str_contains( $sheet, $body ) ) );
+$expect( 'the variants and values a design draws with keep their rules: a width, a container, supports, an at-rule, a child, an attribute, a group, data, an escape in quotes, url() with and without quotes', $lost === array(), implode( ', ', $lost ) );
+
 // The design's root class is on the scope element, but the templates draw the content in a <main> inside it (Template_Chrome::main_open())
 // and the editor in its root container: a rule for the root's children is written for theirs too, at the weight the design gave it, and
 // not where the child is picked by its place (bin/verify-root-children.cjs checks it in a browser).
