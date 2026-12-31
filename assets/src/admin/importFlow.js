@@ -1501,3 +1501,51 @@ export function buildOnce( guard, pages, { hold, build, fail } ) {
 			guard.running = false;
 		} );
 }
+
+/**
+ * How long a page waits, between askings, while another request makes the design's pages (askWhenFree()): a few seconds first,
+ * then less often.
+ */
+export const BUSY_WAITS = [ 3000, 5000, 10000, 15000 ];
+
+/** For as long as a lock nobody lets go can last (Pages\Team_Run::LOCK_TTL, 15 minutes), and a minute more: then it is taken over. */
+export const BUSY_FOR = 16 * 60 * 1000;
+
+/** Whether an answer says another request is making the design's pages (409 `dx_ui_team_busy`): this one made nothing. */
+export function isBusy( err ) {
+	return !! err && err.code === 'dx_ui_team_busy';
+}
+
+/**
+ * A design's pages are made one request at a time (Pages\Team_Run::hold()). While another request still makes them — the one
+ * before, whose answer the host cut off after a minute while the server went on, or another screen — this one is answered 409
+ * `dx_ui_team_busy` and makes nothing. Quick Start's menu pages (MenuPagesRun) ask for the page again when that one is done,
+ * instead of naming it as not made: after BUSY_WAITS, for BUSY_FOR at most, then the answer is the error, as any other. Any
+ * other answer ends it at once: an error of another kind (a cut-off answer: the server may be making that very page) is never
+ * asked for twice.
+ *
+ * @param {Function} ask                What asks for the page: a promise.
+ * @param {Object}   opts
+ * @param {Function} opts.wait          ms → a promise kept after them.
+ * @param {Function} [opts.now]         The time in ms.
+ * @param {Function} [opts.live]        Whether the screen is still there: once it is gone, nothing is asked again.
+ * @param {Function} [opts.onWait]      Told, with how many waits came before, each time the page waits.
+ * @return {Promise<*>} ask()'s answer, or its last error.
+ */
+export async function askWhenFree( ask, { wait, now = Date.now, live = () => true, onWait = () => {} } ) {
+	const since = now();
+	for ( let n = 0; ; n++ ) {
+		try {
+			return await ask();
+		} catch ( e ) {
+			if ( ! isBusy( e ) || ! live() || now() - since >= BUSY_FOR ) {
+				throw e;
+			}
+			onWait( n );
+			await wait( BUSY_WAITS[ Math.min( n, BUSY_WAITS.length - 1 ) ] );
+			if ( ! live() ) {
+				throw e;
+			}
+		}
+	}
+}
